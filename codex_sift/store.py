@@ -47,9 +47,10 @@ def atomic_write(path, data, mode=0o600):
 
 class Store:
     def __init__(self, root=None, base=None, *, exact_root=None):
-        # The GUI already knows the checkout. It needn't open the working directory.
+        # The GUI already knows the checkout. Canonicalize aliases like /tmp on
+        # macOS so the CLI, ratings and watcher share the same project key.
         self.root = (
-            Path(exact_root).expanduser().absolute()
+            Path(exact_root).expanduser().resolve()
             if exact_root
             else project_root(root)
         )
@@ -103,16 +104,46 @@ class Store:
         finally:
             os.close(fd)
 
+    @staticmethod
+    def _row(line):
+        try:
+            item = json.loads(line)
+            if (
+                isinstance(item, dict)
+                and type(item.get("raw")) is int
+                and type(item.get("sent")) is int
+                and 0 <= item["sent"] <= item["raw"]
+            ):
+                return item
+        except (ValueError, RecursionError):
+            pass
+        return None
+
+    def latest_for_command(self, command_hash):
+        """Bound repeat detection independently of the lifetime statistics."""
+        if not self.ledger.is_file() or self.ledger.is_symlink():
+            return None
+        needle = command_hash.encode("ascii")
+        with self.ledger.open("rb") as file:
+            size = file.seek(0, os.SEEK_END)
+            offset = max(0, size - 256 * 1024)
+            file.seek(offset)
+            lines = file.read(size - offset).splitlines()
+        if offset and lines:
+            # The initial fragment need not begin at a record boundary.
+            lines.pop(0)
+        for line in reversed(lines):
+            if needle in line:
+                item = self._row(line)
+                if item and item.get("command") == command_hash:
+                    return item
+        return None
+
     def rows(self):
         if not self.ledger.exists() or self.ledger.is_symlink():
             return
         with self.ledger.open("rb") as file:
             for line in file:
-                try:
-                    item = json.loads(line)
-                    if all(
-                        type(item[k]) is int and item[k] >= 0 for k in ("raw", "sent")
-                    ):
-                        yield item
-                except (ValueError, KeyError, TypeError):
-                    continue
+                item = self._row(line)
+                if item is not None:
+                    yield item

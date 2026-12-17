@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -42,6 +43,8 @@ def locate(root, session=None, directory=None):
             )
         session = None
     if not logs.is_dir():
+        if explicit:
+            raise ValueError("No Codex sessions found. Check CODEX_HOME and the session ID.")
         return None
     # Search this checkout only. The time prefix of rollout filenames is 19 characters.
     paths = []
@@ -182,18 +185,24 @@ def analyze(path):
 
 
 def stats(store):
-    rows = list(store.rows())
-    raw, sent = sum(r["raw"] for r in rows), sum(r["sent"] for r in rows)
+    recent = deque(maxlen=8)
+    raw = sent = checks = shortened = 0
+    for row in store.rows():
+        checks += 1
+        raw += row["raw"]
+        sent += row["sent"]
+        shortened += row["sent"] < row["raw"]
+        recent.append(row)
     return {
         "raw": raw,
         "sent": sent,
         "avoided": raw - sent,
         "percent": round(ratio(raw - sent, raw), 2),
-        "checks": len(rows),
-        "shortened": sum(r["sent"] < r["raw"] for r in rows),
+        "checks": checks,
+        "shortened": shortened,
         "recent": [
             {k: r.get(k) for k in ("at", "raw", "sent", "id", "status")}
-            for r in rows[-8:][::-1]
+            for r in reversed(recent)
         ],
     }
 

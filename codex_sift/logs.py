@@ -33,12 +33,14 @@ SUMMARY = re.compile(
     r"\b(?:ran \d+ tests?|test suites?|tests? result|passed|skipped|exit code|finished|duration|warning)\b",
     re.IGNORECASE,
 )
-PASS = re.compile(
-    r"^\s*(?:PASS(?:ED)?\b|ok\b|[✔✓]|test\w* .* \.\.\. ok$|"
-    r"Test Case .* passed \(|--- PASS:)",
+PASS = re.compile(r"^(?:PASS(?:ED)?\b|ok\b|[✔✓])", re.IGNORECASE)
+RUNNER_PASS = re.compile(
+    r"^(?:test\w*(?: \(\S+\))? \.\.\. ok$|Test Case .* passed \([^)]*\)\.?$|"
+    r"--- PASS: \S+(?: \(\d+(?:\.\d+)?s\))?$)",
     re.IGNORECASE,
 )
-PYTEST_PASS = re.compile(r" PASSED(?:\s+\[[^\]]*\])?$", re.IGNORECASE)
+PYTEST_PASS = re.compile(r"PASSED(?:\s+\[[^\]]*\])?", re.IGNORECASE)
+COUNTER = re.compile(r"\b\d+\b")
 MAX_LINE = 128 * 1024
 LIMIT = 2400
 # Preserve runner totals and named failures even when captured logs contain
@@ -52,7 +54,7 @@ TOTAL = re.compile(
 )
 NAMED_FAILURE = re.compile(
     r"^(?:FAILED \S+::|ERROR \S+::|ERROR: test\w*|FAIL(?:ED)?: |--- FAIL: |FAIL\s+\S+"
-    r"|not ok \d+|Test Case .+ failed \(|test \S+ \.\.\. FAILED|[✗✖❌]|●\s+\S)"
+    r"|not ok \d+|Test Case .+ failed \(|test \S+ \.\.\. FAILED|[✗✖✘❌]|●\s+\S)"
 )
 CAPTURE = re.compile(r"^-{3,} Captured (?:stdout|stderr|log)\b")
 SECTION = re.compile(r"^(?:={3,}|_{3,})\s+\S")
@@ -77,7 +79,9 @@ def lines(stream):
                     break
             chunk = chunk[:half] + b" ... [long line] ... " + tail
         text = chunk.decode("utf-8", "replace").rstrip("\r\n")
-        yield n, CONTROL.sub("", ANSI.sub("", text)).strip("\r")
+        if not text.isprintable():
+            text = CONTROL.sub("", ANSI.sub("", text))
+        yield n, text
 
 
 def crop(text, size, anchor=None):
@@ -114,25 +118,43 @@ def priority(text):
     return 0, None
 
 
+def runner_pass(line):
+    if "::test" in line:
+        case, _, result = line.partition(" ")
+        if "::test" in case and PYTEST_PASS.fullmatch(result):
+            return True
+    return RUNNER_PASS.match(line)
+
+
 def summarize(stream, budget):
     """Prefer distinct errors with surrounding lines, then summaries and stream edges."""
     previous = None
     pool = {}
     highlights = {}
     totals = deque(maxlen=4)
+    recent = deque(maxlen=16)
     captured = False
     capture_edges = {}
     tail = deque(maxlen=6)
     adjacent = 0
     passes = n = 0
     limit = max(32, min(512, budget // 20))
+    width = min(640, max(100, budget // 4))
     for n, text in lines(stream):
-        if not text.strip():
-            continue
         stripped = text.strip()
+        if not stripped:
+            continue
+        # Well-formed passing test lines dominate verbose builds. Avoid a full
+        # diagnostic scan for those, but still inspect ambiguous PASS prefixes.
+        if not captured and runner_pass(stripped):
+            passes += 1
+            previous = (n, crop(text, width))
+            adjacent = 0
+            continue
+        is_total = TOTAL.match(stripped)
         if CAPTURE.match(stripped):
             captured = True
-        elif SECTION.match(stripped) or TOTAL.match(stripped):
+        elif SECTION.match(stripped) or is_total:
             captured = False
         elif captured:
             # Keep bounded evidence for truncated runs, without filling spare
@@ -142,13 +164,11 @@ def summarize(stream, budget):
             capture_edges["last"] = (n, value)
             continue
         score, anchor = priority(text)
-        passed = score < 70 and stripped.upper() != "OK" and (
-            PASS.match(text) or ("::test" in text and PYTEST_PASS.search(text))
-        )
+        passed = score < 70 and PASS.match(stripped) and stripped.upper() != "OK"
         if passed:
             passes += 1
-        value = crop(text, min(640, max(100, budget // 4)), anchor)
-        if TOTAL.match(stripped) and not captured:
+        value = crop(text, width, anchor)
+        if is_total and not captured:
             totals.append((n, value))
         elif not captured:
             # Reserve separate slots so one noisy block cannot evict the
@@ -160,6 +180,14 @@ def summarize(stream, budget):
             if stripped.startswith(("E   ", "AssertionError:", "panicked at ")):
                 highlights.setdefault("assertion", (n, value))
                 score = 109
+        # Changing counters or line numbers should not fill the preview with
+        # one recurring error. Keep the original text and promote distinct
+        # diagnostics first. Never demote named failures or assertions.
+        if 64 <= score <= 100 and not passed:
+            pattern = COUNTER.sub("#", value)
+            if recent.count(pattern) >= 2:
+                score = 36
+            recent.append(pattern)
         if not passed:
             tail.append((n, value))
         if score >= 90 and previous:
@@ -204,10 +232,7 @@ def summarize(stream, budget):
 def last_status(store, command_hash, digest):
     if not command_hash:
         return ""
-    last = None
-    for row in store.rows():
-        if row.get("command") == command_hash:
-            last = row
+    last = store.latest_for_command(command_hash)
     if last and last.get("digest") == digest:
         return " · identical log"
     return ""
@@ -230,16 +255,19 @@ def compact(store, stream, size, key, status, command_hash, limit):
         stream.seek(0)
         command = executable()
         if len(command.encode()) > 120:
-            command = "codex-sift"
+            command = "use this CLI:"
         footer = f"[more: {command} show {key} --lines 1:30 · --find TEXT · --raw for full log]\n"
     label = f"exit {status}" if status is not None else "stdin"
     # All counts are bounded by the input length. Reserve header + receipt in
     # bytes before choosing lines, including when the executable path is long.
-    reserve = f"[sift {label} · partial · {size}/{size} lines · {size} pass lines{repeat}]\n"
+    reserve = f"[sift {label} · partial · {size}/{size} lines cropped · {size} pass lines{repeat}]\n"
     body, count, passes = summarize(stream, limit - len((reserve + footer).encode()))
-    stats = f" · {passes} pass lines" if passes else ""
+    stats = f" · {passes} pass line{'s' if passes != 1 else ''}" if passes else ""
     shown = body.count("\n")
-    heading = f"[sift {label} · partial · {shown}/{count} lines{stats}{repeat}]\n"
+    coverage = f"{shown}/{count} lines"
+    if shown == count:
+        coverage = f"{shown} line{'s' if shown != 1 else ''} cropped"
+    heading = f"[sift {label} · partial · {coverage}{stats}{repeat}]\n"
     data = (heading + body + footer).encode()
     if len(data) >= size or (size <= limit and (passes < 5 or len(data) > size * 0.75)):
         stream.seek(0)

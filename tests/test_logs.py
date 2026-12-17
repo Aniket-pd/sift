@@ -87,6 +87,44 @@ class LogTests(unittest.TestCase):
                 self.assertIn("TypeError: retry", out.decode())
                 self.assertIn(f"show {row['id']}", footer)
                 self.assertIn("--raw", footer)
+                self.assertIn(command if len(command.encode()) <= 120 else "use this CLI:", footer)
+
+    def test_single_line_and_single_pass_descriptions(self):
+        out, _ = self.preview(b"x" * 2048, 512)
+        self.assertIn(b"1 line cropped", out)
+        out, _ = self.preview(b"ok 1 - check\n" + b"x" * 2048, 512)
+        self.assertIn(b"1 pass line", out)
+        self.assertNotIn(b"1 pass lines", out)
+
+    def test_mixed_passing_runners_and_errors_quoting_a_pass(self):
+        passing = (
+            b"test_ok (tests.TestOne.test_ok) ... ok\n"
+            b"tests/payments.py::test_status PASSED [ 17%]\n"
+            b"--- PASS: TestRun (0.00s)\n"
+        )
+        data = (
+            passing * 1000
+            + b"ERROR: tests/payments.py::test_status PASSED\n"
+            + b"test_one (suite) ... TypeError: hidden ... ok\n"
+            + passing * 1000
+            + b"2 failed, 6000 passed in 2.5s\n"
+        )
+        out, _ = self.preview(data, 512)
+        self.assertIn(b"6000 pass lines", out)
+        self.assertIn(b"ERROR: tests/payments", out)
+        self.assertIn(b"TypeError: hidden", out)
+        self.assertIn(b"2 failed, 6000 passed", out)
+
+    def test_numbered_log_noise_cannot_evict_a_distinct_error(self):
+        noise = b"".join(
+            b"logger.py:%d: error: service unavailable\n" % i for i in range(900)
+        )
+        error = b"src/app.c:152:1: error: undefined reference to main\n"
+        for size in (512, 2400):
+            with self.subTest(size=size):
+                out, _ = self.preview(noise + error + noise, size)
+                self.assertIn(b"undefined reference to main", out)
+                self.assertIn(b"service unavailable", out)
 
     def test_many_failures_keep_distinct_evidence_and_actual_totals(self):
         diagnostics = "".join(

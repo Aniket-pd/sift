@@ -1,5 +1,7 @@
 # Sift
 
+[![Tests on Linux and macOS](https://github.com/Aniket-pd/sift/actions/workflows/checks.yml/badge.svg)](https://github.com/Aniket-pd/sift/actions/workflows/checks.yml)
+
 **Run a noisy test once. Get the failure first. Look up the missing line when you need it.**
 
 Sift is a local command-line tool for developers and coding assistants. It picks out diagnostics, keeps the exit status, and gives shortened logs a 12-character ID. The original output stays on your machine for follow-up searches.
@@ -16,7 +18,7 @@ cd sift
 python3 sift demo
 ```
 
-The demo runs a generated checkout test through Sift. The preview tells you **what failed**. A search reveals **why**. Here is an abbreviated example with a sample ID.
+The demo filters a generated test log for a shopping cart. The preview tells you **what failed**. A search reveals **why**. Here is an abbreviated example with a sample ID.
 
 ```text
 181│ tests/test_cart.py:28: AssertionError: expected $90, got $100
@@ -59,6 +61,17 @@ codex-sift show a1b2c3d4e5f6 --raw > original.log
 - **Use `filter` for existing text.** It has no access to an upstream process's status.
 - **Check the summary and exit code.** Selection is heuristic. A missing diagnostic may be outside the preview. Use `--raw` for the original combined bytes. The default preview budget is 2,400 bytes.
 
+## Does a shorter preview keep the right lines?
+
+We introduced one controlled mistake each into temporary copies of two open-source test suites. We looked for four things in the first response — the test identity, the location, the mismatch and the failure count.
+
+| Suite | Original | Sift preview | Details in Sift | Details in last 2,400 bytes |
+| --- | ---: | ---: | ---: | ---: |
+| CPython JSON | 6,920 B | 984 B | 4/4 | 4/4 |
+| Fastify content type | 10,415 B | 1,546 B | 4/4 | 1/4 |
+
+Taking the first and last 1,200 bytes also kept all four details in both suites. At 512 bytes, Sift missed details in both. A targeted lookup recovered them. [Repeat the experiment](benchmarks/field.md) or [compare generated failures](benchmarks/README.md).
+
 ## Scripts and coding agents
 
 ```sh
@@ -66,7 +79,7 @@ codex-sift run --json -- python3 -m unittest -v
 codex-sift filter --no-store < build.log
 ```
 
-`--json` emits a single object with `exit` (null for stdin), `partial`, `id` (null without a saved log), `preview`, `raw_bytes` and `preview_bytes`. The budget applies to the text preview. JSON adds escaping and metadata. A failing child still produces a nonzero status, so check the status before parsing in scripts.
+`--json` emits a single object with `exit` (null for stdin), `partial`, `id` (null without a saved log), `preview`, `raw_bytes` and `preview_bytes`. Byte counts refer to the original bytes before decoding. JSON replaces invalid UTF-8 in the preview. The budget applies to the text preview. JSON adds escaping and metadata. A failing child still produces a nonzero status, so check the status before parsing in scripts.
 
 For an assistant with a terminal, try this instruction in your project:
 

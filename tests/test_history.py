@@ -56,6 +56,20 @@ class HistoryTests(unittest.TestCase):
         path.write_text("".join(json.dumps(e) + "\n" for e in [meta, *events]))
         return path
 
+    def test_explicit_session_without_session_directory(self):
+        with patch.dict(os.environ, CODEX_HOME=str(self.base / "missing")):
+            self.assertEqual(history(self.store)["turns"], [])
+            with self.assertRaisesRegex(ValueError, "No Codex sessions"):
+                history(self.store, session="abcdef")
+
+    def test_gui_root_alias_and_cli_find_the_same_history(self):
+        alias = self.base / "link"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.write(turn("sample"))
+        watcher = Store(exact_root=alias)
+        self.assertEqual(watcher.path, self.store.path)
+        self.assertEqual(len(history(watcher)["turns"]), 1)
+
     def test_totals_switches_and_medians(self):
         first = turn("first")
         self.write(

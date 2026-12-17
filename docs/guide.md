@@ -201,7 +201,7 @@ Sift stores files outside the checkout under `${XDG_STATE_HOME:-~/.local/state}/
 | Local data | Retention |
 |---|---|
 | Raw logs for shortened outputs | Pruned on subsequent captures or reads after 24 hours, 50 logs or approximately 64 MiB. The newest unexpired log may exceed the size cap. Run `clean` to remove saved logs now. |
-| Command ledger | Local byte counts, timestamps, exit status, duration and hashes. No command arguments or log bodies. |
+| Command ledger | Local byte counts, timestamps, exit status, duration and hashes. No command arguments or log bodies. Repeat detection searches the latest 256 KiB. Usage totals include the entire ledger. |
 | Live monitor | The watcher parses local events, including command results, in memory. It replaces a private `live.js` file with counters, chart values, model and effort, local turn ID, timestamps and labels. The last reading remains after exit. |
 | Optional in-app panel | Only the panel option opens a server. It binds to `127.0.0.1` on a temporary port and serves the HUD and current readings only. The temporary link in `panel.url` grants local access while the watcher runs. Keep it private. The panel excludes prompts, file paths, raw logs, handoffs and thread IDs. |
 | Model history | Rebuilt on demand from local Codex rollout files. The private report includes model names, effort, timestamps, hashed identifiers, activity, counts and ratings. No prompt text or raw command output is added to history. Optional user labels live in `ratings/` until cleared. Removing a rollout removes its turn from the next report. |

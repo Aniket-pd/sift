@@ -1,5 +1,7 @@
 # How much evidence survives?
 
+See also [two open-source suites with controlled failures](field.md) for a comparison at three budgets.
+
 A smaller preview is useful only if it still helps you find the failure. This check compares the default Sift preview with two common ways to trim the same log at the same 2,400-byte limit. It uses Python's unittest runner on generated tests. No external projects or accounts are needed.
 
 ```sh
