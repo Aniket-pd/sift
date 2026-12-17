@@ -113,3 +113,25 @@ class ReceiptWorkflowTests(unittest.TestCase):
         self.assertIsNone(row["exit"])
         self.assertEqual(blocked.read_bytes(), b"unchanged")
         self.assertFalse((self.root / ".local").exists())
+
+    def test_closed_pipe_does_not_leave_a_shutdown_traceback(self):
+        app = build.build(self.root / "sift")
+        filtered = self.command([app, "filter", "--json"], self.root, b"x" * 2500)
+        self.assertEqual(filtered.returncode, 0, filtered.stderr)
+        key = json.loads(filtered.stdout)["id"]
+        # Emulate a downstream consumer such as head finishing before show.
+        reader, writer = os.pipe()
+        os.close(reader)
+        try:
+            result = subprocess.run(
+                [app, "show", key, "--raw"],
+                cwd=self.root,
+                env=self.env,
+                stdout=writer,
+                stderr=subprocess.PIPE,
+                timeout=15,
+            )
+        finally:
+            os.close(writer)
+        self.assertNotEqual(result.returncode, 120, result.stderr)
+        self.assertNotIn(b"BrokenPipeError", result.stderr)
