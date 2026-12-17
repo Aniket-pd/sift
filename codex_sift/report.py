@@ -12,6 +12,14 @@ from .store import atomic_write
 
 def render(data, note, command):
     template = files("codex_sift").joinpath("report.html").read_text(encoding="utf-8")
+    # Source and zipapp launchers may contain private checkout or install paths.
+    if command not in (
+        "~/.local/bin/codex-sift",
+        "python3 ./sift",
+        "python3 -m codex_sift",
+        "python3 ./dist/codex-sift",
+    ):
+        command = "codex-sift"
     payload = dict(
         data,
         note=note,

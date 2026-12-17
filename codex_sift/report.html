@@ -30,7 +30,8 @@ p,h2{margin:0}h2{font-size:19px;letter-spacing:-.45px;font-weight:600}
 .hero .num em{font:400 14px var(--mono);color:#bfd6c9;letter-spacing:0;margin-left:8px}
 .side strong{display:block;color:var(--mint);font-size:36px;letter-spacing:-1px}
 #chart{display:block;width:100%;height:166px;outline-offset:3px;touch-action:pan-y}
-#chart:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var(--orange)}
+:focus-visible{outline:3px solid var(--forest);outline-offset:3px}
+.hero :focus-visible{outline-color:var(--orange)}
 #legend{padding-top:9px;border-top:1px solid #39544b;display:flex;gap:18px;flex-wrap:wrap;font:12px var(--mono);color:#def0e5}
 .dot:before{display:inline-block;content:"";width:9px;height:9px;border-radius:2px;background:var(--mint);margin-right:6px}
 .fresh:before{background:var(--orange)}
@@ -41,7 +42,7 @@ p,h2{margin:0}h2{font-size:19px;letter-spacing:-.45px;font-weight:600}
 .totals strong{display:block;font:500 20px/1.3 var(--mono);margin:2px 0 0}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
 article{background:white;border:1px solid var(--line);border-radius:18px;padding:23px 25px;min-width:0}
-.big{display:flex;gap:10px;align-items:baseline;margin:13px 0 8px;font-weight:550;font-size:34px;letter-spacing:-1px}
+.big{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin:13px 0 8px;font-weight:550;font-size:34px;letter-spacing:-1px}
 .big small{font:14px var(--mono);letter-spacing:0;color:var(--forest)}
 .track{border-radius:4px;background:#d4efb7;height:12px;overflow:hidden}
 .track div{height:100%;background:var(--forest)}
@@ -55,7 +56,7 @@ button:hover{box-shadow:inset 0 0 0 50px #84928826}
 summary{cursor:pointer;font-size:14px;font-weight:550}
 details{margin-top:14px}
 pre{font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-#feedback{font-size:13px;color:var(--forest);margin-top:8px}
+#feedback,#refreshFeedback{font-size:13px;color:var(--forest);margin-top:8px}
 #manual{width:100%;min-height:120px;resize:vertical}
 .hint{background:#e5eddc;border-radius:12px;padding:16px 20px;color:#274134;font-size:14px;display:flex;gap:12px}
 .hint strong{white-space:nowrap}
@@ -82,7 +83,7 @@ footer button{padding:6px 0;background:none;border:0;color:var(--forest);text-de
 #tip{font-size:14px;padding-top:12px;border-top:1px solid var(--line);color:var(--forest)}
 #live[data-level="1"] #tip,#live[data-level="2"] #tip{color:#99401c;font-weight:500}
 @media(max-width:810px){#meters{grid-template-columns:repeat(4,1fr)}#live{padding:16px}#meters b{font-size:16px}}
-@media(max-width:440px){#meters{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:440px){#meters{grid-template-columns:repeat(2,1fr)}}
 #history{margin:18px 0;scroll-margin:20px}
 #history .row{flex-wrap:wrap;gap:10px}
 #history .actions{margin:0;gap:5px}
@@ -103,7 +104,28 @@ tbody tr:hover{background:#f6faf1}
 #historyGrid td:first-child{position:sticky;left:0;background:white}
 #historyGrid th:first-child{left:0;z-index:2}
 #turnHelp{background:#f5f7f2;padding:12px 15px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px}
-@media(max-width:600px){#history .actions{width:100%}#history .actions button{flex:1}td,th{padding:9px}}
+header,.hero .row,.split{flex-wrap:wrap}
+#live,.totals,.num,.split,#removed{overflow-wrap:anywhere}
+.hero .row>div,.totals>div,#meters>span{min-width:0}
+#historyGrid td:first-child{max-width:40vw;white-space:normal;overflow-wrap:anywhere}
+#historyGrid button{max-width:100%;overflow-wrap:anywhere}
+#historyGrid:focus-visible{outline-offset:1px}
+#peak,#historyGrid button,#historyGrid .trace{min-height:28px}
+@media(max-width:600px){
+ #history .actions{width:100%}#history .actions button{flex:1}td,th{padding:9px}
+ #history button,#history select,button,#peak,summary{min-height:38px}
+ .totals{grid-template-columns:1fr;gap:6px}
+ .totals div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+ .totals div+div{border:0;padding:0}
+ .totals strong{font-size:15px}
+ .totals .desc{font-size:13px}
+}
+@media(max-width:440px){
+ .hero .row{display:block}
+ .side{max-width:none;display:flex;gap:4px 10px;align-items:baseline;flex-wrap:wrap;text-align:left;margin-top:10px}
+ .side strong{font-size:21px}
+ .side .desc{font-size:12px}
+}
 </style>
 </head>
 <body>
@@ -141,14 +163,14 @@ tbody tr:hover{background:#f6faf1}
 <div><span class="desc">Output</span><strong id="totalout"></strong></div>
 </div>
 </section>
-<article id="history" hidden>
+<article id="history" tabindex="-1" hidden>
 <div class="row">
 <h2>Model history</h2>
 <div class="actions" role="group" aria-label="History view">
 <button data-view="models" aria-pressed="true">Models</button><button data-view="changes" aria-pressed="false">Switches</button><button data-view="turns" aria-pressed="false">Turns</button>
 </div></div>
 <div class="row desc"><p id="scope"></p><select id="kind" aria-label="Filter by task or observed activity"><option value="">All activity</option></select></div>
-<div id="historyGrid" tabindex="0" role="region" aria-label="History results"><table><thead id="columns"></thead><tbody id="results"></tbody></table></div>
+<div id="historyGrid" tabindex="0" role="region" aria-label="History results"><table aria-label="Model history"><thead id="columns"></thead><tbody id="results"></tbody></table></div>
 <p id="historyNote" class="desc" role="status"></p>
 <pre hidden id="turnHelp" aria-live="polite"></pre>
 </article>
@@ -159,40 +181,40 @@ tbody tr:hover{background:#f6faf1}
 <div class="track"><div id="track"></div></div>
 <div class="split"><span id="sent"></span><span id="raw"></span></div>
 <p class="desc" id="stats"></p>
-<p class="desc line">Counts compare full logs with Sift previews in this project. They measure bytes, not billed tokens.</p>
+<p class="desc line">Counts compare the size of full logs and previews in this project. Commands run with --no-store are excluded.</p>
 <details id="how"><summary>How to use Sift</summary><pre id="examples"></pre></details>
 <details id="recent"><summary>Recent commands</summary><pre id="list"></pre></details>
 </article>
 <article>
 <h2 id="action"></h2>
 <p class="desc" style="margin-top:9px" id="explain"></p>
-<div class="actions"><button class="primary" id="copy"></button><button id="review">Review note</button></div>
+<div class="actions"><button class="primary" id="copy"></button><button id="review" aria-expanded="false" aria-controls="note"></button></div>
 <p role="status" id="feedback"></p>
-<pre hidden id="note"></pre>
+<pre hidden id="note" tabindex="0" role="region" aria-labelledby="action"></pre>
 <textarea hidden id="manual" readonly aria-label="Copy this text manually"></textarea>
 <p class="desc line">A fresh thread starts a new context. Carry over active decisions and file references. Keep the original chat available for details.</p>
 </article>
 </div>
 <div class="hint"><strong>Reading the numbers</strong><span id="hint"></span></div>
-<footer><span>Local only · Rebuild to refresh history, logs and handoff<br>Codex counters include repeated inputs. They do not measure remaining subscription quota.</span><button id="refresh">Copy refresh command</button></footer>
+<footer><span>Local only · Rebuild to refresh history, logs and handoff<br>Codex counters include repeated inputs. They do not measure remaining subscription quota.</span><div><button id="refresh">Copy refresh command</button><p id="refreshFeedback" role="status"></p></div></footer>
 </main>
 <script id="data" type="application/json">SIFT_DATA_HERE</script>
 <script>
 "use strict";
 const data=JSON.parse(document.getElementById("data").textContent);
 const u=data.usage,l=data.logs,cmd=data.command;
-const $=id=>document.getElementById(id), set=(id,t)=>{$(id).textContent=t};
+const $=id=>document.getElementById(id), set=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t};
 const fmt=n=>Number(n).toLocaleString("en-US"), size=n=>n>=1e6?(n/1e6).toFixed(2)+" MB":n>=1000?(n/1000).toFixed(1)+" kB":n+" B";
 set("date",data.generated);
 function draw(u,selection){
 $("chart").replaceChildren();
 $("hero").hidden=!u;
 if(u){
- set("lead",selection[0].toUpperCase()+selection.slice(1)+" thread in this project · Totals across "+fmt(u.requests)+" model requests");
+ set("lead",selection[0].toUpperCase()+selection.slice(1)+" thread in this project · "+fmt(u.requests)+(u.requests===1?" model request":" model requests"));
  set("input",fmt(u.last_input));
  set("scale",u.window?Math.round(100*u.last_input/u.window)+"% of the "+fmt(u.window)+" context window":"Most recent recorded call");
  set("reuse",u.cache_pct.toFixed(1)+"%");
- set("sample","Last "+u.recent_count+" requests");
+ set("sample",u.recent_count===1?"Last request":"Last "+u.recent_count+" requests");
  set("totalcached",fmt(u.cached));set("totalfresh",fmt(u.fresh));set("totalout",fmt(u.output));
  const series=u.series,n=series.length,svg=$("chart"),ns="http://www.w3.org/2000/svg";
  const peak=series.reduce((m,v)=>Math.max(m,v[0]),1)*1.08;
@@ -213,21 +235,24 @@ if(u){
  index=Math.max(0,Math.min(i,n-1));const [input,cached]=series[index];
  const pos=Math.min(999,Math.max(1,x(index)));marker.setAttribute("x1",pos);marker.setAttribute("x2",pos);
  set("call","Call "+fmt(index+1)+" / "+fmt(n));set("cached",fmt(cached)+" cached");set("fresh",fmt(input-cached)+" fresh");
- svg.setAttribute("aria-valuenow",index+1);svg.setAttribute("aria-valuetext","Call "+(index+1)+", "+input+" input, "+cached+" cached");
+ svg.setAttribute("aria-valuenow",index+1);svg.setAttribute("aria-valuetext","Call "+(index+1)+" of "+n+", "+input+" input, "+cached+" cached, "+(input-cached)+" fresh");
  set("peak",index===u.largest?"Latest request":"Peak fresh input");
  }
  svg.setAttribute("aria-valuemin",1);svg.setAttribute("aria-valuemax",n);
- svg.onpointermove=e=>{const rect=svg.getBoundingClientRect();select(Math.round((e.clientX-rect.left)*(n-1)/rect.width))};
- svg.onpointerleave=()=>select(n-1);
- $("peak").hidden=n===1;
+ svg.onpointerdown=svg.onpointermove=e=>{const rect=svg.getBoundingClientRect();select(Math.round((e.clientX-rect.left)*(n-1)/rect.width))};
+ svg.onpointerleave=e=>{if(e.pointerType!=="touch")select(n-1)};
+ $("peak").hidden=n===1||u.largest===n-1;
  $("peak").onclick=()=>select(index===u.largest?n-1:u.largest);
- svg.onkeydown=e=>{if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();select(e.key==="Home"?0:e.key==="End"?n-1:index+(e.key==="ArrowRight"?1:-1))}};
+ svg.onkeydown=e=>{
+  const target={ArrowLeft:index-1,ArrowDown:index-1,ArrowRight:index+1,ArrowUp:index+1,Home:0,End:n-1};
+  if(Object.prototype.hasOwnProperty.call(target,e.key)){e.preventDefault();select(target[e.key])}
+ };
  select(n-1);
 }else{
  $("hero").hidden=true;
- set("lead","No local Codex counters found for this project. Sift still works for tests and builds.");
+ set("lead","No Codex usage recorded here yet. You can still capture tests and builds.");
 }
-set("hint",u&&u.cache_pct>=80?"Much of the recent input was reused. Staying in this chat may be efficient for a related follow-up. A small handoff can help when switching tasks or approaching the context limit.":"The chart separates cached reads and fresh input. Compare both with test outcomes and elapsed time before deciding whether to start over.");
+set("hint",!u?"The output totals measure bytes. Run a check with Sift and rebuild this report to update them.":u.cache_pct>=80?"Much of the recent input was reused. Staying in this chat may be efficient for a related follow-up. A small handoff can help when switching tasks or approaching the context limit.":"The chart separates cached reads and fresh input. Compare both with test outcomes and elapsed time before deciding whether to start over.");
 }
 draw(u,data.selection);
 set("removed",size(l.avoided));set("reduction",l.raw?l.percent.toFixed(1)+"% less output":"");
@@ -236,19 +261,29 @@ set("sent",size(l.sent)+" previewed");set("raw",size(l.raw)+" captured");
 set("stats",l.checks?fmt(l.shortened)+" of "+fmt(l.checks)+" command outputs shortened.":"Run a verbose check with Sift to start measuring.");
 $("recent").hidden=!l.checks;$("how").open=!l.checks;
 set("list",l.recent.map(r=>String(r.id)+"   "+(r.status===null?"stdin":"exit "+r.status)+"   "+size(r.raw)+" → "+size(r.sent)).join("\n"));
-set("examples",cmd+" run -- python3 -m unittest -v\n"+cmd+" show LOG_ID --lines 10:30\n"+cmd+" status");
+set("examples",cmd+" demo\n"+cmd+" run -- python3 -m unittest -v\n"+cmd+" show LOG_ID --lines 10:30\n"+cmd+" report --open");
 
 set("action",data.note?"Continue in a fresh chat":"Save a short handoff");
 const prompt=data.note||("Prepare a short handoff for this project with "+cmd+" handoff --goal '...' --done '...' --keep '...' --file '...' --next '...'. Fill in verified progress, constraints and the next step. Omit secrets and raw logs.");
-set("explain",data.note?"Your saved note is "+new TextEncoder().encode(data.note).length+" bytes. Review it before pasting it into a new Codex chat in this project.":"Copy this instruction into your current Codex chat. After the note is saved, rebuild this report.");
+set("explain",data.note?"Your saved note is "+new TextEncoder().encode(data.note).length+" bytes. Review it before pasting it into a new chat in this project.":"Paste this instruction into your current chat. Once the note is saved, reopen this report.");
 set("copy",data.note?"Copy handoff":"Copy instruction");set("note",prompt);
-$("review").addEventListener("click",()=>{$("note").hidden=!$("note").hidden;set("review",$("note").hidden?"Review note":"Hide note")});
-async function copy(text,success){
- try{await navigator.clipboard.writeText(text);set("feedback",success);$("manual").hidden=true}
+const subject=data.note?"note":"instruction";
+set("review","Review "+subject);
+$("review").addEventListener("click",()=>{
+ $("note").hidden=!$("note").hidden;
+ $("review").setAttribute("aria-expanded",String(!$("note").hidden));
+ set("review",($("note").hidden?"Review ":"Hide ")+subject);
+});
+async function copy(text,success,feedback="feedback"){
+ set("feedback","");set("refreshFeedback","");
+ try{await navigator.clipboard.writeText(text);set(feedback,success);$("manual").hidden=true}
  catch(e){$("manual").hidden=false;$("manual").value=text;$("manual").focus();$("manual").select();set("feedback","Copy the selected text with your keyboard.")}
 }
 $("copy").addEventListener("click",()=>copy(prompt,data.note?"Copied. Paste into a new project chat.":"Copied. Paste into this chat."));
-$("refresh").addEventListener("click",()=>copy(cmd+" report --open","Refresh command copied."));
+const selected=data.selection==="selected";
+if(selected)set("refresh","Copy refresh template");
+$("refresh").addEventListener("click",()=>copy(cmd+" report --open"+(selected?" --session SESSION_PREFIX":""),
+ selected?"Replace SESSION_PREFIX with your thread ID prefix before running.":"Refresh command copied.","refreshFeedback"));
 const titleCase=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const taskTitle=m=>m.task?titleCase(m.task):"Unclassified";
 function provenance(m){
@@ -256,7 +291,7 @@ function provenance(m){
  return m.task_source==="manual"?"Manual":"Auto · "+m.task_confidence;
 }
 const past=data.history;
-if(past){
+if(past&&(past.turns.length||past.skipped)){
  $("historyJump").hidden=$("history").hidden=false;
  let view="models",drill=null;
  const buttons=document.querySelectorAll("[data-view]");
@@ -286,6 +321,7 @@ if(past){
   const tr=document.createElement("tr");
   for(const v of values){
    const cell=document.createElement(parent==="columns"?"th":"td");
+   if(parent==="columns")cell.scope="col";
    if(v instanceof Node)cell.append(v);else cell.textContent=v;
    tr.append(cell);
   }
@@ -331,10 +367,11 @@ if(past){
 let lastChart="",loading=false;
 const pct=n=>n==null?"—":n.toFixed(1)+"%";
 function paused(){
- $("recommend").hidden=true;
+ $("recommend").hidden=$("taskInfo").hidden=$("setting").hidden=$("meters").hidden=$("checks").hidden=true;
  delete $("live").dataset.level;
- set("signal","Monitor paused");
- set("tip","Open Sift Live or run codex-sift watch in this project to resume monitoring.");
+ if(lastChart){draw(u,data.selection);lastChart=""}
+ set("signal","Monitor offline");set("stamp","");
+ set("tip","Open Sift Live or run "+cmd+" watch in this project to start monitoring.");
 }
 window.siftLive=({task:m,series,heartbeat})=>{
  if(!heartbeat||Math.abs(Date.now()/1000-heartbeat)>25){paused();return}
@@ -374,7 +411,7 @@ function poll(){
  script.onload=script.onerror=e=>{loading=false;script.remove();if(e.type==="error")paused()};
  document.head.append(script);
 }
-if(data.selection==="selected"){
+if(selected){
  $("live").hidden=true;
 }else if(location.protocol==="file:"){
  poll();setInterval(poll,2000);document.addEventListener("visibilitychange",poll);

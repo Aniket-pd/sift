@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from codex_sift.cli import parser
 from codex_sift.project import checkpoint, configure
-from codex_sift.report import render
+from codex_sift.report import make_report, render
 from codex_sift.store import Store
 from codex_sift.usage import analyze, counters, locate, snapshot, status
 
@@ -147,7 +147,9 @@ class Counters(unittest.TestCase):
         )
         with patch.dict(os.environ, CODEX_HOME=str(self.base / "home")):
             data = snapshot(self.store, "abcdef01")
-        html = render(data, "</script><script>evil()</script>", "example")
+        html = render(
+            data, "</script><script>evil()</script>", f"python3 {self.repo}/sift"
+        )
         for secret in [
             "<script>evil()",
             str(self.repo),
@@ -159,6 +161,34 @@ class Counters(unittest.TestCase):
         self.assertIn("\\u003c/script", html)
         self.assertIn("Content-Security-Policy", html)
         self.assertNotIn("https://", html)
+
+    def test_offline_report_keeps_note_and_omits_private_invocation(self):
+        self.write([current("id", tokens(786, 123))])
+        checkpoint(
+            self.store,
+            parser().parse_args(
+                ["handoff", "--goal", "Review <tags>", "--next", "Run checks"]
+            ),
+        )
+        private = "python3 ~/private-source/sift"
+        with patch.dict(os.environ, CODEX_HOME=str(self.base / "home")):
+            data = snapshot(self.store, "abcdef01")
+            with patch("codex_sift.report.executable", return_value=private):
+                page = make_report(self.store, data, session="abcdef01")
+        html = page.read_text(encoding="utf-8")
+        payload = json.loads(
+            html.split('<script id="data" type="application/json">', 1)[1].split(
+                "</script>", 1
+            )[0]
+        )
+        self.assertEqual(payload["selection"], "selected")
+        self.assertEqual(payload["command"], "codex-sift")
+        self.assertIn("Review <tags>", payload["note"])
+        self.assertNotIn("<tags>", html)
+        self.assertNotIn("private-source", html)
+        self.assertNotIn("abcdef01", html)
+        installed = "~/.local/bin/codex-sift"
+        self.assertIn(installed, render(data, "", installed))
 
     def test_reversible_project_instructions(self):
         path = self.repo / "AGENTS.md"
