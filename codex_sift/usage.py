@@ -44,7 +44,9 @@ def locate(root, session=None, directory=None):
         session = None
     if not logs.is_dir():
         if explicit:
-            raise ValueError("No Codex sessions found. Check CODEX_HOME and the session ID.")
+            raise ValueError(
+                "No Codex sessions found. Check CODEX_HOME and the session ID."
+            )
         return None
     # Search this checkout only. The time prefix of rollout filenames is 19 characters.
     paths = []

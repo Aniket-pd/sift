@@ -45,7 +45,9 @@ class DiagnosticResilienceTests(unittest.TestCase):
         # The final short read alone does not represent the tail of the line.
         for blocks in (1, 2, 5):
             with self.subTest(blocks=blocks):
-                data = b"x" * (blocks * MAX_LINE - 30) + b" error: lost line " + b"x" * 30
+                data = (
+                    b"x" * (blocks * MAX_LINE - 30) + b" error: lost line " + b"x" * 30
+                )
                 preview, key = self.preview(data + b"\nnext line\n")
                 self.assertIn(b"error: lost line", preview)
                 self.assertIn("error: lost line", self.find(key, "LOST LINE"))
@@ -112,14 +114,20 @@ class DiagnosticResilienceTests(unittest.TestCase):
             (
                 "rust",
                 retries,
-                ["thread 'main' panicked at src/lib.rs:17:4:", "assertion left == right failed"],
+                [
+                    "thread 'main' panicked at src/lib.rs:17:4:",
+                    "assertion left == right failed",
+                ],
                 "test result: FAILED. 1 passed; 1 failed.",
                 "src/lib.rs:17:4",
             ),
             (
                 "go",
                 retries,
-                ["--- FAIL: TestRead (0.03s)", "   parser_test.go:45: got [] expected [1]"],
+                [
+                    "--- FAIL: TestRead (0.03s)",
+                    "   parser_test.go:45: got [] expected [1]",
+                ],
                 "FAIL",
                 "parser_test.go:45",
             ),

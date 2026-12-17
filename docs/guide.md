@@ -144,7 +144,7 @@ The PATH change applies to this shell. The last command appends a short, marked 
 
 This is a project instruction. It does not intercept every tool call, manipulate live model requests or change Codex settings. Use the explicit command when you need to be certain it ran. The instruction itself adds a small amount of context.
 
-To remove the instruction, run `codex-sift disable` from the same checkout. This removes only the original managed block. If you edited the block, Sift asks you to review it manually.
+To remove the instruction, run `codex-sift disable` from the same checkout. This removes only the original managed block. If you edited the block, Sift asks you to review it manually. When the managed block was the entire file, disable leaves an empty file so it never removes a pre-existing AGENTS.md.
 
 ## Keep terminal output out of the conversation
 
@@ -160,9 +160,11 @@ Use the 12-character ID from the preview to inspect lines without running the pr
 
 ```sh
 codex-sift show a1b2c3d4e5f6 --lines 42:55
-codex-sift show a1b2c3d4e5f6 --find "expected"
+codex-sift show a1b2c3d4e5f6 --find "expected" -C 3
 codex-sift show a1b2c3d4e5f6 --raw > original.log
 ```
+
+Search uses a case-insensitive literal substring. With `-C 1` through `-C 20`, a marker identifies matching lines and overlapping ranges are merged. A lookup has its own byte budget. Use `--limit 6000` to see more. Long context lines can be shortened.
 
 Use this for **noninteractive diagnostics**. Skip it for servers, password prompts, programs needing a terminal, binaries, or pipelines that require exact stdout. No shell is added. Run arguments are passed directly to the program. The filter reads stdin and cannot report an upstream process's exit status. When output is ambiguous, use the full log. Preview lines may be cropped or omitted. For individual lines above 128 KiB, preview and search sample the two ends. Use `--raw` for the complete bytes.
 
@@ -207,4 +209,13 @@ Sift stores files outside the checkout under `${XDG_STATE_HOME:-~/.local/state}/
 | Model history | Rebuilt on demand from local Codex rollout files. The private report includes model names, effort, timestamps, hashed identifiers, activity, counts and ratings. No prompt text or raw command output is added to history. Optional user labels live in `ratings/` until cleared. Removing a rollout removes its turn from the next report. |
 | Handoff and report | Local files until replaced or deleted. `handoff --clear` removes the note and refreshes an existing report. |
 
+For a one-off preview, use `run --no-store -- …` or `filter --no-store`. This skips project storage and counters. The operating system can still buffer the preview input in a temporary file. A terminated command can leave an unfinished capture in project storage in the default mode. On macOS and Linux, later captures, reads and `clean` remove abandoned files after the process releases its lock. Legacy capture files without locks are left alone until they age past the retention window.
+
 Raw logs can contain secrets. Do not wrap secret-printing commands. Do not put secrets in a handoff, which is stored in plaintext, included in your local dashboard and may appear in shell history. On POSIX systems, Sift creates the project state directory with mode 0700 and private files with mode 0600. Review any material before sharing it. The report is private.
+
+## Uninstall and local data
+
+1. Stop Sift Live and terminal watchers. If you opted into project instructions, run `codex-sift disable` in each checkout. Review the diff.
+2. Run `codex-sift clean` per checkout to discard stored logs. Run `codex-sift handoff --clear` if you want to remove the saved note. The command ledger, reports, ratings and last monitor reading can remain. To identify a project's state directory, use `codex-sift report` and inspect the printed file path. This regenerates the report. Review and back up any needed data before removing that specific project directory. Codex session files are separate.
+3. For a source-only trial, discard the clone when you are done. With `build.py --install`, remove your installed `~/.local/bin/codex-sift` file. For an isolated wheel installation, use the same package manager and environment you installed with, for example `python3 -m pip uninstall codex-sift`.
+4. On macOS, remove the optional Sift Live app from your user Applications folder and revoke any access you granted it in System Settings.

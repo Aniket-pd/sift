@@ -74,9 +74,18 @@ class ReleaseChecks(unittest.TestCase):
             app = build.build(Path(tmp) / "sift-cli")
             with ZipFile(app) as archive:
                 names = set(archive.namelist())
-                self.assertTrue({"codex_sift/demo.py", "codex_sift/report.html",
-                                 "codex_sift/panel.html", "LICENSE"} <= names)
-                self.assertEqual(archive.read("LICENSE"), (build.ROOT / "LICENSE").read_bytes())
+                self.assertTrue(
+                    {
+                        "codex_sift/demo.py",
+                        "codex_sift/report.html",
+                        "codex_sift/panel.html",
+                        "LICENSE",
+                    }
+                    <= names
+                )
+                self.assertEqual(
+                    archive.read("LICENSE"), (build.ROOT / "LICENSE").read_bytes()
+                )
             first = app.read_bytes()
             self.assertEqual(build.build(app).read_bytes(), first)
 
@@ -85,8 +94,12 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(len(allowed), len(build.SOURCES))
         for name in ("LICENSE", "build.py", "pyproject.toml", "README.md"):
             self.assertIn(name, allowed)
-        for folder, ext in (("tests", "py"), ("codex_sift", "py"),
-                            ("codex_sift", "html"), ("macos", "swift")):
+        for folder, ext in (
+            ("tests", "py"),
+            ("codex_sift", "py"),
+            ("codex_sift", "html"),
+            ("macos", "swift"),
+        ):
             for path in (build.ROOT / folder).glob("*." + ext):
                 self.assertIn(path.relative_to(build.ROOT).as_posix(), allowed)
         for name in allowed:

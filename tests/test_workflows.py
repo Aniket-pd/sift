@@ -34,7 +34,13 @@ class ReceiptWorkflowTests(unittest.TestCase):
 
     def command(self, argv, cwd, data=b""):
         return subprocess.run(
-            argv, cwd=cwd, env=self.env, input=data, capture_output=True, timeout=15
+            argv,
+            cwd=cwd,
+            env=self.env,
+            input=data,
+            capture_output=True,
+            check=False,
+            timeout=15,
         )
 
     def exercise_receipt(self, launcher, cwd):
@@ -129,6 +135,7 @@ class ReceiptWorkflowTests(unittest.TestCase):
                 env=self.env,
                 stdout=writer,
                 stderr=subprocess.PIPE,
+                check=False,
                 timeout=15,
             )
         finally:

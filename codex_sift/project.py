@@ -27,7 +27,9 @@ def executable():
     """Give a runnable example even before the user installs a PATH entry."""
     entry = Path(sys.argv[0]).resolve()
     if entry == DEFAULT_PATH.resolve() or entry.parts[-3:] == (
-        "Contents", "Resources", "codex-sift"
+        "Contents",
+        "Resources",
+        "codex-sift",
     ):
         return _installed() or "codex-sift"
     if entry.name == "__main__.py" and entry.parent.name == "codex_sift":

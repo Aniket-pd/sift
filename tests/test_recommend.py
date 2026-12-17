@@ -134,7 +134,9 @@ class RecommendationTests(unittest.TestCase):
         self.assertIsNone(a.metrics()["cache"])
 
     def test_recovery_tries_effort_before_switching_models(self):
-        m = dict(BASE, model=SOL, effort="low", failed_checks=1, progress="Check failed")
+        m = dict(
+            BASE, model=SOL, effort="low", failed_checks=1, progress="Check failed"
+        )
         first = suggest(m, MODELS)
         self.assertEqual((first["model"], first["effort"]), (SOL, "medium"))
         second = suggest(dict(m, failed_checks=2), MODELS)

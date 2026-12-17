@@ -53,12 +53,13 @@ Short output passes through. When a log gets shortened, Sift shows a partial pre
 
 ```sh
 codex-sift show a1b2c3d4e5f6 --lines 175:188
-codex-sift show a1b2c3d4e5f6 --find 'AssertionError'
+codex-sift show a1b2c3d4e5f6 --find 'AssertionError' -C 3
 codex-sift show a1b2c3d4e5f6 --raw > original.log
 ```
 
 - **Use `run` for tests and builds.** It combines stdout and stderr and returns the child exit code. It waits until the command finishes. Skip servers, interactive prompts, terminal UIs and pipelines that depend on separate streams.
 - **Use `filter` for existing text.** It has no access to an upstream process's status.
+- **Look up a failure in context.** Add `-C 3` to a search for up to three adjacent lines on each side. A `>` marks matches. Raise the lookup budget with `--limit` if needed.
 - **Check the summary and exit code.** Selection is heuristic. A missing diagnostic may be outside the preview. Use `--raw` for the original combined bytes. The default preview budget is 2,400 bytes.
 
 ## Does a shorter preview keep the right lines?
@@ -92,6 +93,10 @@ Optional [Codex integration](docs/guide.md#use-with-codex) adds a reversible ins
 By default Sift keeps original logs for shortened commands and local usage counters. It prunes logs on later reads and captures, normally after 24 hours, 50 logs or about 64 MiB. The latest unexpired log can exceed the cap. `codex-sift clean` removes saved raw logs for this project. The [retention guide](docs/guide.md#privacy-and-cleanup) covers counters and optional session features.
 
 Use `--no-store` on `run` or `filter` to skip saved logs and ledger entries. This disables recovery. Temporary buffering can still use disk. Sift does not redact secrets. Child commands retain their permissions and network access. Anything copied into an assistant may leave your machine.
+
+## Uninstall
+
+If you ran `codex-sift enable`, use `codex-sift disable` in each affected project first. To remove retained logs, run `codex-sift clean` in each checkout. For the single-file installation above, remove only the Sift executable you installed at `~/.local/bin/codex-sift`. Other installation methods and [local data](docs/guide.md#uninstall-and-local-data) have separate cleanup steps.
 
 ## Help us catch a missed failure
 
