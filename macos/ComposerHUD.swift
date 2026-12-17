@@ -40,6 +40,22 @@ struct HUDPlacement {
       y: min(max(center.y, bounds.minY), bounds.maxY).rounded())
   }
 
+  static func pinnedAnchor(_ button: CGRect, in window: CGRect) -> CGRect {
+    // Leave room for the composer above its controls without reading the editor.
+    guard button.minY - window.minY < 188 else { return button }
+    var reserved = button
+    reserved.size.height += 88
+    return reserved
+  }
+
+  static func availableHeight(around anchor: CGRect, screen: CGRect) -> CGFloat {
+    // Reserve both the outer margin and the gap next to the button. The
+    // middle of a tall panel scrolls instead of covering its own toggle.
+    let above = screen.maxY - anchor.maxY - 18
+    let below = anchor.minY - screen.minY - 18
+    return max(146, floor(max(above, below)))
+  }
+
   static func popup(_ size: CGSize, around anchor: CGRect, screen: CGRect) -> CGRect {
     let safe = screen.insetBy(dx: 9, dy: 9)
     let x = min(max(safe.minX, anchor.midX - size.width / 2), safe.maxX - size.width)
@@ -53,255 +69,10 @@ struct HUDPlacement {
   }
 }
 
-struct HUDReading {
-  let data: [String: Any]
-  let project: String
-  var pct: Double? { (data["pct"] as? NSNumber)?.doubleValue }
-  var level: Int { data["level"] as? Int ?? 0 }
-  var active: Bool { data["active"] as? Bool ?? false }
-  var reason: String { data["reason"] as? String ?? "missing" }
-  var advice: String { data["advice"] as? String ?? "" }
-  var state: String {
-    switch reason {
-    case "missing": return "Waiting"
-    case "offline": return "Offline"
-    case "context": return "Plan a handoff"
-    case "near-limit": return "Context nearly full"
-    case "loop": return "Repeated failure"
-    case "failed": return "Check failed"
-    case "setup": return "Check test setup"
-    case "cache": return "Low cache reuse"
-    case "reread": return "Repeated reads"
-    case "check", "recheck", "unverified": return "Verify changes"
-    default: return level > 0 ? "Needs attention" : active ? "On track" : "Idle"
-    }
-  }
-  var accent: NSColor {
-    if reason == "offline" || reason == "missing" { return .systemGray }
-    return level == 2 ? .systemRed : level == 1 ? .systemOrange : .systemBlue
-  }
-  var showTip: Bool {
-    !advice.isEmpty
-      && (level > 0 || ["missing", "offline", "recheck", "unverified"].contains(reason))
-  }
-  var testValue: String {
-    let tested = data["tests"] as? String ?? "Unknown"
-    if tested == "Unknown" { return data["progress"] as? String == "Check failed" ? "Failed" : "—" }
-    if tested.hasSuffix(" passed") { return String(tested.dropLast(7)) }
-    return tested.components(separatedBy: " · ").first ?? tested
-  }
-  var checkSymbol: String? {
-    switch data["progress"] as? String {
-    case "Check passed": return "checkmark"
-    case "Check failed": return "xmark"
-    case "Recheck after edits": return "clock"
-    default: return nil
-    }
-  }
-  var task: String {
-    guard let type = data["task"] as? String else { return "Unclassified" }
-    if data["task_source"] as? String == "manual" { return type.capitalized + " · Manual" }
-    return type.capitalized + " · Auto"
-      + ((data["task_confidence"] as? String).map { " · " + $0 } ?? "")
-  }
-  var suggestion: [String: Any]? { data["recommendation"] as? [String: Any] }
-  var suggestedSetting: String? {
-    guard let rec = suggestion, let setting = rec["setting"] as? String,
-      let action = rec["action"] as? String
-    else { return nil }
-    return action + " · " + setting
-  }
-  func count(_ key: String) -> String {
-    guard let n = data[key] as? Int else { return "—" }
-    return n.formatted()
-  }
-  func percent(_ key: String) -> String {
-    guard let n = data[key] as? NSNumber else { return "—" }
-    return String(format: "%.1f%%", n.doubleValue)
-  }
-}
-
-private struct DraftCard: View {
-  let draft: DraftPreview
-  var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Label(draft.title, systemImage: "pencil").font(.system(size: 12, weight: .medium))
-      if let setting = draft.recommendation.setting {
-        Text(setting).font(.system(size: 14, weight: .semibold)).foregroundStyle(.mint)
-      }
-      Text(draft.recommendation.why).font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
-    }
-    .fixedSize(horizontal: false, vertical: true)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(10)
-    .background(.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-    .accessibilityElement(children: .combine)
-  }
-}
-
-private struct PanelBody: View {
-  let reading: HUDReading
-  let draft: DraftPreview?
-  let expanded: Bool
-  let toggle: () -> Void
-  let report: () -> Void
-  let close: () -> Void
-
-  let mint = Color(red: 0.49, green: 0.87, blue: 0.66)
-  let muted = Color.white.opacity(0.70)
-  var tone: Color {
-    reading.level == 2
-      ? Color(red: 1, green: 0.57, blue: 0.51)
-      : reading.level == 1
-        ? Color(red: 1, green: 0.77, blue: 0.40) : reading.pct == nil ? muted : mint
-  }
-  var accent: Color { reading.level > 0 ? tone : Color(red: 0.51, green: 0.76, blue: 1) }
-  func stat(_ label: String, _ value: String, symbol: String? = nil) -> some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Text(label).foregroundStyle(muted).font(.system(size: 12))
-      HStack(spacing: 4) {
-        Text(value).lineLimit(1).minimumScaleFactor(0.8)
-        if let symbol {
-          Image(systemName: symbol).font(.system(size: 11, weight: .bold))
-            .foregroundStyle(symbol == "checkmark" ? mint : symbol == "clock" ? .orange : .red)
-        }
-      }.font(.system(size: 15, weight: .semibold))
-    }
-  }
-  func detail(_ name: String, _ value: String) -> some View {
-    HStack(spacing: 8) {
-      Text(name).foregroundStyle(muted)
-      Spacer(minLength: 0)
-      Text(value).lineLimit(1).truncationMode(.middle).help(value)
-    }
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(spacing: 7) {
-          Canvas { ctx, _ in
-            let c = Color(red: 0.78, green: 0.94, blue: 0.56)
-            for (x, y, w) in [(1, 2, 16), (1, 8, 11), (1, 14, 6), (13, 14, 4)] {
-              ctx.fill(
-                Path(
-                  roundedRect: CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: 2.6),
-                  cornerRadius: 1.3), with: .color(x == 1 ? c : .orange))
-            }
-          }.frame(width: 18, height: 18)
-          Text("Sift").font(.system(size: 15, weight: .semibold))
-          Spacer(minLength: 1)
-          HStack(spacing: 4) {
-            Image(
-              systemName: reading.level > 0
-                ? "exclamationmark.circle"
-                : reading.pct == nil ? "circle.dotted" : "checkmark.circle")
-            Text(reading.state)
-          }.foregroundStyle(tone).font(.system(size: 12, weight: .medium))
-          Button(action: close) { Image(systemName: "xmark").frame(width: 18, height: 18) }
-            .foregroundStyle(muted).help("Close HUD").accessibilityLabel("Close HUD")
-        }
-        VStack(spacing: 7) {
-          HStack(alignment: .firstTextBaseline) {
-            Text("Context used").font(.system(size: 14, weight: .medium))
-            Spacer()
-            Text(reading.percent("pct")).font(.system(size: 17, weight: .semibold)).foregroundStyle(
-              accent)
-          }
-          GeometryReader { bounds in
-            ZStack(alignment: .leading) {
-              Capsule().fill(Color.white.opacity(0.16))
-              Capsule().fill(Color(nsColor: reading.accent)).frame(
-                width: bounds.size.width * min(1, max(0, (reading.pct ?? 0) / 100)))
-              ForEach([8, 9], id: \.self) { i in
-                Rectangle().fill(.black.opacity(0.4)).frame(width: 1).offset(
-                  x: bounds.size.width * CGFloat(i) / 10)
-              }
-            }
-          }.frame(height: 8)
-          HStack {
-            Text(
-              reading.pct == nil
-                ? "No context reading"
-                : "\(reading.count("input")) of \(reading.count("window")) tokens")
-            Spacer()
-          }.font(.system(size: 12)).foregroundStyle(muted)
-        }
-        HStack {
-          stat("Cache reuse", reading.percent("cache"))
-          Spacer()
-          stat("Retries", reading.count("retries"))
-          Spacer()
-          stat("Tests", reading.testValue, symbol: reading.checkSymbol)
-            .help(reading.data["tests"] as? String ?? "No check observed")
-        }
-        detail("Live task", reading.task).help(reading.data["task_reason"] as? String ?? "")
-        if let draft {
-          DraftCard(draft: draft)
-        } else if let rec = reading.suggestion, let why = rec["why"] as? String {
-          VStack(alignment: .leading, spacing: 5) {
-            if let setting = reading.suggestedSetting {
-              Text(setting).font(.system(size: 13, weight: .semibold)).foregroundStyle(mint)
-            }
-            Text(why).font(.system(size: 12)).foregroundStyle(muted)
-            if let fresh = rec["fresh_start"] as? String {
-              Text("New chat · " + fresh).font(.system(size: 12, weight: .medium))
-            }
-          }.fixedSize(horizontal: false, vertical: true).frame(
-            maxWidth: .infinity, alignment: .leading)
-        }
-        if reading.showTip {
-          Text(reading.advice).foregroundStyle(tone).fixedSize(horizontal: false, vertical: true)
-        }
-        if expanded {
-          Divider()
-          VStack(spacing: 7) {
-            detail("Project", reading.project)
-            if let complexity = reading.data["complexity"] as? String {
-              detail("Task scope", complexity.capitalized)
-            }
-            detail("Model", reading.data["model"] as? String ?? "—")
-            detail("Effort", reading.data["effort"] as? String ?? "—")
-            detail("Fresh input", reading.count("fresh"))
-            detail("Output tokens", reading.count("output"))
-            detail("Tool calls", reading.count("tools"))
-            detail("Repeated reads", reading.count("rereads"))
-            detail("Verification", reading.data["progress"] as? String ?? "Unknown")
-          }
-        }
-      }.padding(.horizontal, 17).padding(.vertical, 15)
-      Divider()
-      HStack(spacing: 12) {
-        Button(action: toggle) {
-          HStack {
-            Text(expanded ? "Hide details" : "Task details")
-            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(
-              .system(size: 10, weight: .semibold))
-          }.frame(height: 36).contentShape(Rectangle())
-        }
-        Spacer()
-        Button(action: report) {
-          HStack(spacing: 4) {
-            Text("Report")
-            Image(systemName: "arrow.up.right").font(.system(size: 10))
-          }
-          .frame(height: 36).contentShape(Rectangle())
-        }.help("Open the full context report")
-      }.padding(.horizontal, 17).foregroundStyle(muted)
-    }
-    .font(.system(size: 13)).monospacedDigit().buttonStyle(.plain)
-    .foregroundStyle(.white).frame(width: 312).fixedSize(horizontal: false, vertical: true)
-    .background(RoundedRectangle(cornerRadius: 19, style: .continuous).fill(Color(white: 0.133)))
-    .overlay(
-      RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(Color.white.opacity(0.15))
-    )
-    .environment(\.colorScheme, .dark)
-  }
-}
-
 private final class HUDPanel: NSPanel {
   let takesKeys: Bool
   var onClose: (() -> Void)?
+  var dismissOnBlur = true
   init(interactive: Bool) {
     self.takesKeys = interactive
     super.init(
@@ -319,7 +90,7 @@ private final class HUDPanel: NSPanel {
     appearance = NSAppearance(named: .darkAqua)
     isMovable = false
   }
-  override var canBecomeKey: Bool { takesKeys }
+  override var canBecomeKey: Bool { takesKeys && dismissOnBlur }
   override var canBecomeMain: Bool { false }
   override func cancelOperation(_ sender: Any?) { onClose?() }
   override func keyDown(with event: NSEvent) {
@@ -327,79 +98,146 @@ private final class HUDPanel: NSPanel {
   }
   override func resignKey() {
     super.resignKey()
-    if isVisible { onClose?() }
+    if isVisible && dismissOnBlur { onClose?() }
   }
 }
 
 private final class RingView: NSView {
   var hasDraft = false { didSet { needsDisplay = true } }
-  var reading = HUDReading(data: [:], project: "") { didSet { needsDisplay = true } }
+  var reading = HUDReading(data: [:], project: "") {
+    didSet {
+      if oldValue.percentLabel != reading.percentLabel || oldValue.fraction != reading.fraction
+        || oldValue.reason != reading.reason || oldValue.level != reading.level
+        || oldValue.isHistorical != reading.isHistorical
+      {
+        needsDisplay = true
+      }
+    }
+  }
   var toggle: (() -> Void)?
   var move: ((CGPoint, Bool) -> Void)?
-  var start: CGPoint?
-  var initial = CGPoint.zero
-  var dragging = false
+  private var start: CGPoint?
+  private var missedRelease = false
+  private var initial = CGPoint.zero
+  private var hovered = false { didSet { needsDisplay = true } }
+  private var tracking: NSTrackingArea?
+  private(set) var dragging = false
+  var pressed: Bool { start != nil }
+
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-  override func mouseDown(with event: NSEvent) {
-    start = NSEvent.mouseLocation
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let next = NSTrackingArea(
+      rect: bounds, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+      owner: self, userInfo: nil)
+    addTrackingArea(next)
+    tracking = next
+  }
+  override func mouseEntered(with event: NSEvent) { hovered = true }
+  override func mouseExited(with event: NSEvent) { hovered = false }
+
+  func begin(at point: CGPoint) {
+    missedRelease = false
+    start = point
     initial = CGPoint(x: window?.frame.midX ?? 0, y: window?.frame.midY ?? 0)
     dragging = false
+    needsDisplay = true
   }
-  override func mouseDragged(with event: NSEvent) {
-    guard let start else { return }
-    let dx = NSEvent.mouseLocation.x - start.x
-    let dy = NSEvent.mouseLocation.y - start.y
-    if !dragging && hypot(dx, dy) < 3 { return }
-    dragging = true
-    move?(CGPoint(x: initial.x + dx, y: initial.y + dy), false)
-  }
-  override func mouseUp(with event: NSEvent) {
-    guard start != nil else { return }
+  func cancelPress() {
     start = nil
-    if dragging, let frame = window?.frame {
-      move?(CGPoint(x: frame.midX, y: frame.midY), true)
-    } else {
+    dragging = false
+    missedRelease = false
+    needsDisplay = true
+  }
+  func waitForRelease(buttonDown: Bool) -> Bool {
+    guard pressed else { return false }
+    // An activation or timer callback can beat an already queued mouseUp.
+    // Recover on the next tick if the window really lost the event.
+    defer { missedRelease = !buttonDown }
+    return buttonDown || !missedRelease
+  }
+  func advance(to point: CGPoint, released: Bool) {
+    guard let start else { return }
+    defer { if released { cancelPress() } }
+    let dx = point.x - start.x
+    let dy = point.y - start.y
+    if dragging || (!released && hypot(dx, dy) >= 3) {
+      dragging = true
+      move?(CGPoint(x: initial.x + dx, y: initial.y + dy), released)
+    } else if released && hypot(dx, dy) < 3 && window?.frame.contains(point) == true {
       toggle?()
     }
-    dragging = false
   }
+  override func mouseDown(with event: NSEvent) { begin(at: NSEvent.mouseLocation) }
+  override func mouseDragged(with event: NSEvent) {
+    advance(to: NSEvent.mouseLocation, released: false)
+  }
+  override func mouseUp(with event: NSEvent) { advance(to: NSEvent.mouseLocation, released: true) }
   override func accessibilityPerformPress() -> Bool {
     toggle?()
     return true
   }
+
   override func draw(_ dirtyRect: NSRect) {
     let c = CGPoint(x: bounds.midX, y: bounds.midY)
-    NSColor(white: 0.16, alpha: 0.97).setFill()
-    NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)).fill()
-    let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 4.5, dy: 4.5))
-    outline.lineWidth = 2.5
-    NSColor(white: 0.38, alpha: 1).setStroke()
-    outline.stroke()
-    let degree = 360 * min(100, max(0, reading.pct ?? 0)) / 100
-    let marker = NSBezierPath()
-    marker.appendArc(
-      withCenter: c, radius: 10.5, startAngle: 90, endAngle: 90 - degree, clockwise: true)
-    marker.lineCapStyle = .round
-    marker.lineWidth = 2.5
+    let base =
+      pressed ? Terminal.rgb(41, 61, 66) : hovered ? Terminal.rgb(24, 42, 49) : Terminal.base
+    base.setFill()
+    NSBezierPath(ovalIn: bounds.insetBy(dx: 0.25, dy: 0.25)).fill()
+    let radius: CGFloat = pressed ? 11.5 : 12.25
+    let track = NSBezierPath(
+      ovalIn: CGRect(x: c.x - radius, y: c.y - radius, width: 2 * radius, height: 2 * radius))
+    track.lineWidth = hovered ? 2.75 : 2.25
+    (reading.pct == nil ? Terminal.slate : Terminal.rgb(60, 78, 88)).setStroke()
+    if reading.pct == nil { track.setLineDash([2.7, 2.8], count: 2, phase: 0) }
+    track.stroke()
     reading.accent.setStroke()
-    if degree >= 360 { outline.stroke() } else if degree > 0 { marker.stroke() }
-    if reading.level > 0 || reading.reason == "offline" {
-      let bang = NSBezierPath()
-      bang.lineWidth = 2.6
-      bang.lineCapStyle = .round
-      bang.move(to: CGPoint(x: c.x, y: c.y + 4.7))
-      bang.line(to: CGPoint(x: c.x, y: c.y - 0.6))
-      bang.stroke()
-      reading.accent.setFill()
-      NSBezierPath(ovalIn: CGRect(x: c.x - 1.4, y: c.y - 5.7, width: 2.8, height: 2.8)).fill()
-    } else if hasDraft {
-      NSColor.systemMint.setFill()
-      NSBezierPath(ovalIn: bounds.insetBy(dx: 10, dy: 10)).fill()
-    } else {
-      (reading.pct == nil ? NSColor.gray : NSColor.systemTeal).setFill()
-      NSBezierPath(ovalIn: bounds.insetBy(dx: 12, dy: 12)).fill()
+    if reading.fraction == 1 {
+      track.stroke()
+    } else if reading.fraction > 0 {
+      let arc = NSBezierPath()
+      arc.appendArc(
+        withCenter: c, radius: radius, startAngle: 90, endAngle: 90 - reading.fraction * 360,
+        clockwise: true)
+      arc.lineCapStyle = .round
+      arc.lineWidth = track.lineWidth
+      arc.stroke()
     }
+    let text = reading.reason == "offline" ? "×" : reading.percentLabel
+    let number = NSMutableAttributedString(
+      string: text,
+      attributes: [
+        .font: NSFont.monospacedSystemFont(
+          ofSize: text.count > 3 ? 7.5 : text.count == 3 ? 9 : 10, weight: .bold),
+        .foregroundColor: reading.needsAttention ? reading.accent : Terminal.ink,
+      ])
+    if reading.pct != nil && text.count <= 2 {
+      number.append(
+        NSAttributedString(
+          string: "%",
+          attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 7, weight: .semibold),
+            .foregroundColor: Terminal.ink,
+          ]))
+    }
+    let size = number.size()
+    number.draw(at: CGPoint(x: c.x - size.width / 2, y: c.y - size.height / 2))
+    func mark(at y: CGFloat, color: NSColor) {
+      let dot = NSBezierPath(ovalIn: CGRect(x: bounds.maxX - 7, y: y, width: 5, height: 5))
+      base.setStroke()
+      dot.lineWidth = 2.5
+      dot.stroke()
+      color.setFill()
+      dot.fill()
+    }
+    if reading.isHistorical
+      || (reading.level > 0 && !["near-limit", "context"].contains(reading.reason))
+    {
+      mark(at: bounds.maxY - 7, color: reading.accent)
+    }
+    if hasDraft { mark(at: 2, color: Terminal.rgb(119, 217, 255)) }
   }
 }
 
@@ -412,6 +250,12 @@ final class ComposerHUD {
   private var content: NSHostingView<PanelBody>?
   private var reading = HUDReading(data: [:], project: "")
   private var expanded = false
+  private var pinned = false {
+    didSet { board.dismissOnBlur = !pinned }
+  }
+  var copyHandoff: (() -> Bool)?
+  var reconnect: (() -> Void)?
+  private var visibleAreas: [CGRect] = []
   private var popupAnchor: CGRect?
   private var area: CGRect?
   private var target: CGRect?
@@ -450,7 +294,7 @@ final class ComposerHUD {
   private func sampleDraft(_ text: String?) {
     let previous = draftGate.fingerprint
     let ready = draftGate.ready(text)
-    if draftGate.fingerprint != previous {
+    if draftGate.fingerprint != previous || (text == nil && (previewTask != nil || draft != nil)) {
       previewTask?.cancel()
       previewTask = nil
       draft = nil
@@ -458,7 +302,8 @@ final class ComposerHUD {
     guard ready, let text else { return }
     previewTask = Task { [weak self] in
       let result = await DraftPreview.evaluate(text)
-      guard let self, !Task.isCancelled, self.previewsDrafts, self.alignment == "Aligned",
+      guard let self, !Task.isCancelled, self.previewsDrafts, self.reading.reason != "offline",
+        self.alignment == "Aligned",
         NSWorkspace.shared.frontmostApplication?.processIdentifier == self.lookupWindow?.pid
       else { return }
       self.draft = result
@@ -488,7 +333,10 @@ final class ComposerHUD {
     control.setAccessibilityRole(.button)
     control.toggle = { [weak self] in self?.togglePanel() }
     control.move = { [weak self] point, commit in self?.place(point, commit: commit) }
-    board.onClose = { [weak self] in self?.close() }
+    board.onClose = { [weak self] in
+      guard let self, !self.control.pressed else { return }
+      self.close()
+    }
   }
 
   func start() {
@@ -557,7 +405,8 @@ final class ComposerHUD {
 
   private func track(_ window: PickerWindow, mainHeight: CGFloat, visible: CGRect) {
     guard AXIsProcessTrusted() else {
-      if lookupWindow != nil { clearPicker() }
+      if pointAfter != nil { onPointResult?(false) }
+      if lookupWindow != nil || pointAfter != nil { clearPicker() }
       alignment = "Needs access"
       return
     }
@@ -592,7 +441,7 @@ final class ComposerHUD {
       let match = await picker.locate(in: window, pointingAt: point)
       guard let self, !Task.isCancelled, self.lookupWindow == window else { return }
       defer { if !Task.isCancelled { self.lookup = nil } }
-      guard self.enabled, self.following, !self.control.dragging, !self.inMenuMode,
+      guard self.enabled, self.following, !self.control.pressed, !self.inMenuMode,
         NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
       else { return }
       self.pickerRect = match.map { HUDPlacement.screenRect($0, mainHeight: mainHeight) }
@@ -601,9 +450,12 @@ final class ComposerHUD {
         window.id, frame: HUDPlacement.screenRect(window.bounds, mainHeight: mainHeight),
         visible: visible)
       if point != nil { self.onPointResult?(self.alignment == "Aligned") }
-      if self.previewsDrafts, self.alignment == "Aligned", let match {
+      if self.previewsDrafts, self.reading.reason != "offline", self.alignment == "Aligned",
+        let match
+      {
         let sample = await picker.focusedDraft(in: window, near: match)
-        guard !Task.isCancelled, self.previewsDrafts, self.lookupWindow == window,
+        guard !Task.isCancelled, self.previewsDrafts, self.reading.reason != "offline",
+          self.lookupWindow == window,
           NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
         else { return }
         self.sampleDraft(sample)
@@ -613,6 +465,10 @@ final class ComposerHUD {
     }
   }
   func update(_ metrics: [String: Any], project: String) {
+    if project != reading.project || metrics["reason"] as? String == "offline" {
+      if project != reading.project { close() }
+      sampleDraft(nil)
+    }
     reading = HUDReading(data: metrics, project: project)
     control.reading = reading
     refreshRingLabel()
@@ -620,7 +476,7 @@ final class ComposerHUD {
   }
   private func refreshRingLabel() {
     let label =
-      "Sift · \(reading.project) · \(reading.percent("pct")) context · \(reading.state) · Picker \(following ? alignment : "Manual")"
+      "Sift · \(reading.project) · \(reading.percent("pct")) context · \(reading.badge) · Picker \(following ? alignment : "Manual")"
     var spacing = ""
     if alignment == "Aligned", let rect = pickerRect {
       let actual = ring.frame
@@ -635,15 +491,25 @@ final class ComposerHUD {
     } else {
       suggestion = reading.suggestedSetting.map { "\nNext request · " + $0 } ?? ""
     }
-    control.toolTip = label + suggestion + spacing + "\nClick for details or drag to reposition."
-    control.setAccessibilityLabel(label + suggestion)
+    let available = reading.remaining.map { "\nContext estimate · " + $0 } ?? ""
+    control.toolTip =
+      label + available + suggestion + spacing + "\nClick for details or drag to reposition."
+    control.setAccessibilityLabel(label + available + suggestion)
   }
   func unavailable(_ message: String) {
     update(["reason": "offline", "advice": message], project: reading.project)
   }
 
   private func followWindow() {
-    guard !inMenuMode, !control.dragging else { return }
+    guard timer != nil, !inMenuMode else { return }
+    if control.pressed {
+      if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.openai.codex",
+        control.waitForRelease(buttonDown: NSEvent.pressedMouseButtons & 1 != 0)
+      {
+        return
+      }
+      control.cancelPress()
+    }
     if let pointAfter, ProcessInfo.processInfo.systemUptime < pointAfter { return }
     guard enabled, let front = NSWorkspace.shared.frontmostApplication,
       front.bundleIdentifier == "com.openai.codex", !front.isHidden,
@@ -669,6 +535,7 @@ final class ComposerHUD {
       guard let screen = visible.max(by: { $0.width * $0.height < $1.width * $1.height }),
         screen.width >= 100, screen.height >= 100
       else { continue }
+      visibleAreas = visible.filter { $0.width >= 36 && $0.height >= 36 }
       if following {
         track(
           PickerWindow(pid: front.processIdentifier, id: id, bounds: quartz),
@@ -699,10 +566,10 @@ final class ComposerHUD {
       if ring.isVisible { ring.orderOut(nil) }
       return
     }
+    let desired = CGPoint(x: base.x + offset.x, y: base.y + offset.y)
     let p =
       aligned
-      ?? HUDPlacement.clamp(
-        CGPoint(x: base.x + offset.x, y: base.y + offset.y), to: visible)
+      ?? HUDPlacement.clamp(desired, to: visibleAreas.first { $0.contains(desired) } ?? visible)
     let moved = moveRing(p)
     if moved { refreshRingLabel() }
     if !testing && !ring.isVisible { ring.orderFrontRegardless() }
@@ -712,6 +579,8 @@ final class ComposerHUD {
     }
   }
   private func hide() {
+    if control.pressed { control.cancelPress() }
+    visibleAreas = []
     if pointAfter != nil { onPointResult?(false) }
     if lookupWindow != nil || pointAfter != nil || alignment != "Waiting" { clearPicker() }
     if !inMenuMode && board.isVisible { close() }
@@ -729,10 +598,12 @@ final class ComposerHUD {
   private func place(_ point: CGPoint, commit: Bool) {
     guard let target, let area else { return }
     if board.isVisible { close() }
-    let p = HUDPlacement.clamp(point, to: area)
+    let display = visibleAreas.first { $0.contains(point) } ?? area
+    let p = HUDPlacement.clamp(point, to: display)
     moveRing(p)
     if commit {
       if following { setFollowing(false) }
+      refreshRingLabel()
       let base = HUDPlacement.initial(target)
       offset = CGPoint(x: p.x - base.x, y: p.y - base.y)
       defaults.set(offset.x, forKey: "composerX")
@@ -768,13 +639,14 @@ final class ComposerHUD {
   }
   private func show() {
     expanded = false
+    pinned = false
     renderPanel()
     board.makeKeyAndOrderFront(nil)
     // Only observe the fact of an outside click while the panel is open.
     monitor = NSEvent.addGlobalMonitorForEvents(matching: [
       .leftMouseDown, .rightMouseDown, .otherMouseDown,
     ]) { [weak self] _ in
-      self?.close()
+      if self?.pinned == false { self?.close() }
     }
   }
   func close() {
@@ -785,6 +657,7 @@ final class ComposerHUD {
       self.monitor = nil
     }
     inMenuMode = false
+    pinned = false
     popupAnchor = nil
     if board.isVisible { board.orderOut(nil) }
     hiding = false
@@ -793,15 +666,40 @@ final class ComposerHUD {
     expanded.toggle()
     renderPanel()
   }
-  private func renderPanel() {
-    guard let anchor = popupAnchor else { return }
+  private func togglePin() {
+    guard !inMenuMode, popupAnchor != nil else { return }
+    pinned.toggle()
+    renderPanel()
+    if pinned {
+      if board.isKeyWindow {
+        // Give the previous app keyboard focus back without closing the HUD.
+        board.orderOut(nil)
+        board.orderFrontRegardless()
+      }
+    } else if !testing {
+      board.makeKeyAndOrderFront(nil)
+    }
+  }
+  private func renderPanel(in bounds: CGRect? = nil) {
+    guard var anchor = popupAnchor else { return }
+    let display =
+      NSScreen.screens.first { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) }
+      ?? NSScreen.main
+    guard let display else { return }
+    let screen = bounds ?? display.visibleFrame
+    if pinned, let target { anchor = HUDPlacement.pinnedAnchor(anchor, in: target) }
     let view = PanelBody(
       reading: reading, draft: draft, expanded: expanded,
+      pinned: pinned, canPin: !inMenuMode,
+      maxHeight: HUDPlacement.availableHeight(around: anchor, screen: screen),
       toggle: { [weak self] in self?.toggleDetails() },
+      reconnect: { [weak self] in self?.reconnect?() },
+      pin: { [weak self] in self?.togglePin() },
       report: { [weak self] in
         self?.close()
         self?.openReport?()
-      }, close: { [weak self] in self?.close() })
+      }, copy: { [weak self] in self?.copyHandoff?() ?? false },
+      close: { [weak self] in self?.close() })
     let host: NSHostingView<PanelBody>
     if let content {
       host = content
@@ -812,12 +710,8 @@ final class ComposerHUD {
       content = host
       board.contentView = host
     }
-    let display =
-      NSScreen.screens.first { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) }
-      ?? NSScreen.main
-    guard let display else { return }
     let size = host.intrinsicContentSize
-    let frame = HUDPlacement.popup(size, around: anchor, screen: display.visibleFrame)
+    let frame = HUDPlacement.popup(size, around: anchor, screen: screen)
     if frame != board.frame { board.setFrame(frame, display: true) }
     host.layoutSubtreeIfNeeded()
     board.invalidateShadow()
@@ -830,6 +724,12 @@ extension ComposerHUD {
     let quartz = HUDPlacement.screenRect(frame, mainHeight: 1080)
     let host = PickerWindow(pid: 1, id: 1, bounds: quartz)
     precondition(host.matches(quartz))
+    let a = "window-A" as CFString
+    let b = "window-B" as CFString
+    precondition(host.ownsDraft(quartz, root: a, picker: a, editor: a))
+    precondition(!host.ownsDraft(quartz, root: b, picker: a, editor: b))
+    precondition(!host.ownsDraft(quartz, root: a, picker: a, editor: b))
+    precondition(!host.ownsDraft(.zero, root: a, picker: a, editor: a))
     precondition(!host.matches(quartz.offsetBy(dx: 100, dy: 0)))
     precondition(!host.plausible(CGRect(x: quartz.midX, y: quartz.minY, width: 150, height: 30)))
     precondition(!host.plausible(quartz))
@@ -860,6 +760,9 @@ extension ComposerHUD {
       hud.pickerRect = screenButton
       hud.attach(host.id, frame: frame, visible: frame)
       let ring = hud.ring.frame
+      let reserved = HUDPlacement.pinnedAnchor(ring, in: frame)
+      let pop = HUDPlacement.popup(CGSize(width: 312, height: 253), around: reserved, screen: frame)
+      precondition(!pop.intersects(HUDPlacement.screenRect(editor, mainHeight: 1080)))
       precondition(hud.alignment == "Aligned" && frame.contains(ring))
       precondition(hud.control.toolTip?.contains("Picker Aligned") == true)
       precondition(ring.midY == screenButton.midY && !ring.intersects(screenButton))
@@ -877,12 +780,73 @@ extension ComposerHUD {
     print("Picker labels, ambiguous matches, side panel, edge switching and manual fallback OK")
   }
 
+  private static func checkPointer(_ hud: ComposerHUD) {
+    let control = hud.control
+    let before = hud.ring.frame
+    let center = CGPoint(x: before.midX, y: before.midY)
+    let toggle = control.toggle
+    let move = control.move
+    defer {
+      control.toggle = toggle
+      control.move = move
+    }
+    var taps = 0
+    var positions: [CGPoint] = []
+    var commits = 0
+    control.toggle = { taps += 1 }
+    control.move = { point, commit in
+      positions.append(point)
+      if commit { commits += 1 }
+    }
+    control.begin(at: center)
+    precondition(control.waitForRelease(buttonDown: true))
+    precondition(control.waitForRelease(buttonDown: false))
+    control.advance(to: CGPoint(x: center.x + 1, y: center.y), released: true)
+    precondition(!control.pressed && taps == 1 && positions.isEmpty)
+    control.begin(at: CGPoint(x: center.x, y: before.minY + 1))
+    control.advance(to: CGPoint(x: center.x, y: before.minY - 3), released: true)
+    precondition(!control.pressed && taps == 1 && positions.isEmpty)
+    control.begin(at: center)
+    control.advance(to: CGPoint(x: center.x + 7, y: center.y - 2), released: false)
+    precondition(control.dragging && commits == 0)
+    let end = CGPoint(x: center.x + 27, y: center.y - 25)
+    control.advance(to: end, released: true)
+    precondition(!control.pressed && positions.count == 2 && positions.last == end && commits == 1)
+    control.begin(at: center)
+    precondition(
+      control.waitForRelease(buttonDown: false) && !control.waitForRelease(buttonDown: false))
+    control.cancelPress()
+    control.advance(to: center, released: true)
+    precondition(!control.pressed && taps == 1 && commits == 1)
+    precondition(control.accessibilityPerformPress() && taps == 2)
+  }
+
+  private static func checkReadings() {
+    for (value, label, color) in [
+      (0.0, "0", Terminal.cursor), (79.99, "79", Terminal.cursor),
+      (80.0, "80", Terminal.amber), (89.99, "89", Terminal.amber),
+      (90.0, "90", Terminal.red), (99.99, "99", Terminal.red),
+      (100.0, "100", Terminal.red), (130.0, "100+", Terminal.red),
+    ] {
+      let r = HUDReading(data: ["pct": value, "reason": "ok"], project: "")
+      precondition(r.accent == color && r.percentLabel == label && r.fraction <= 1)
+    }
+    for value in [Double.nan, -1.0, Double.infinity] {
+      let invalid = HUDReading(data: ["pct": value], project: "")
+      precondition(invalid.pct == nil && invalid.percentLabel == "—")
+    }
+    let waiting = HUDReading(data: ["input": 12345, "window": 0, "reason": "ok"], project: "")
+    precondition(waiting.remaining == nil && waiting.badge == "Waiting for usage")
+    precondition(HUDReading(data: ["reason": "idle", "pct": 7], project: "").badge == "Idle")
+  }
+
   static func selfCheck() {
     let suite = "local.codexsift.test.\(UUID().uuidString)"
     let prefs = UserDefaults(suiteName: suite)!
     defer { prefs.removePersistentDomain(forName: suite) }
     let hud = ComposerHUD(defaults: prefs)
     hud.testing = true
+    checkReadings()
     let frame = CGRect(x: 45, y: 80, width: 1020, height: 620)
     let second = CGRect(x: -1440, y: 0, width: 1440, height: 900)
     precondition(
@@ -909,6 +873,7 @@ extension ComposerHUD {
     checkAlignment(hud, in: frame)
     checkAlignment(hud, in: second)
     hud.attach(1, frame: frame, visible: frame)
+    checkPointer(hud)
     let origin = hud.ring.frame.origin
     hud.place(CGPoint(x: origin.x + 40, y: origin.y + 48), commit: true)
     let saved = ComposerHUD(defaults: prefs)
@@ -917,24 +882,32 @@ extension ComposerHUD {
     hud.attach(1, frame: moved, visible: moved)
     precondition(hud.ring.frame.origin == CGPoint(x: origin.x + 145, y: origin.y + 73))
     let m: [String: Any] = [
-      "pct": 31.0, "input": 79433, "window": 258400, "cache": 98.3, "active": true, "level": 0,
+      "pct": 31.0, "input": 80104, "window": 258400, "cache": 98.3, "active": true, "level": 0,
       "reason": "ok", "tests": "29/29 passed", "progress": "Check passed", "retries": 0,
       "tools": 13, "fresh": 14211, "rereads": 0, "output": 901, "task": "feature",
-      "task_confidence": "high", "model": "Example", "effort": "high",
+      "task_confidence": "high", "model": "Sol", "effort": "high",
       "recommendation": [
-        "setting": "Example · Medium", "action": "Adjust effort",
+        "setting": "Sol · Medium", "action": "Adjust effort",
         "why": "Use moderate reasoning for implementation and checks.",
       ],
     ]
-    hud.update(m, project: "example")
+    hud.update(m, project: "orbit")
     hud.popupAnchor = hud.ring.frame
     hud.renderPanel()
     precondition(hud.reading.testValue == "29/29")
-    precondition(hud.control.toolTip?.contains("Adjust effort · Example · Medium") == true)
+    precondition(hud.control.toolTip?.contains("Adjust effort · Sol · Medium") == true)
     let small = hud.board.frame.size
     print("HUD size", small)
     precondition(small.width == 312 && small.height > 190, "size \(small)")
     hud.snapshot("normal")
+    hud.togglePin()
+    precondition(hud.pinned && !hud.board.canBecomeKey && !hud.board.dismissOnBlur)
+    hud.snapshot("pinned")
+    hud.unavailable("Reconnecting")
+    hud.update(m, project: "orbit")
+    precondition(hud.pinned && hud.popupAnchor != nil && hud.reading.pct == 31)
+    hud.togglePin()
+    precondition(!hud.pinned && hud.board.canBecomeKey && hud.board.dismissOnBlur)
     precondition(!hud.previewsDrafts)
     var gate = DraftGate()
     precondition(!gate.ready("a") && !gate.ready("a") && gate.ready("a"))
@@ -944,33 +917,111 @@ extension ComposerHUD {
     hud.draft = DraftPreview(
       task: "docs", complexity: "light",
       recommendation: .init(
-        setting: "Example · Low", why: "A small wording change usually needs little reasoning."))
+        setting: "Terra · Low", why: "A small wording change usually needs little reasoning."))
     hud.renderPanel()
     precondition(hud.control.toolTip?.contains("Draft · Docs · Light") == true)
-    precondition(hud.reading.suggestedSetting == "Adjust effort · Example · Medium")
+    precondition(hud.reading.suggestedSetting == "Adjust effort · Sol · Medium")
     hud.snapshot("draft")
+    let preview = hud.draft
     hud.setDraftPreview(false)
     precondition(hud.draft == nil && !hud.control.hasDraft)
     hud.renderPanel()
     hud.toggleDetails()
     precondition(hud.board.frame.height > small.height)
     hud.snapshot("expanded")
+    let short = CGRect(x: 0, y: 0, width: 800, height: 600)
+    for y in [45, 285, 525] {
+      let anchor = CGRect(x: 400, y: y, width: 30, height: 30)
+      hud.popupAnchor = anchor
+      hud.renderPanel(in: short)
+      precondition(
+        short.contains(hud.board.frame) && !anchor.intersects(hud.board.frame),
+        "HUD overlaps button \(anchor) with \(hud.board.frame)")
+      if y == 285 { hud.snapshot("short") }
+    }
+    hud.popupAnchor = hud.ring.frame
     var warning = m
     warning["pct"] = 92.0
     warning["input"] = 237728
     warning["level"] = 2
     warning["reason"] = "near-limit"
     warning["advice"] = "Context reached 90%. Save a short handoff before the next major change."
-    hud.update(warning, project: "example")
+    hud.update(warning, project: "orbit")
     hud.toggleDetails()
     precondition(hud.reading.showTip && hud.board.frame.height > small.height)
     hud.snapshot("warning")
-    hud.unavailable("Offline")
-    precondition(hud.reading.pct == nil)
+    var caution = warning
+    caution["pct"] = 80.0
+    caution["input"] = 206720
+    caution["level"] = 1
+    caution["reason"] = "context"
+    caution["advice"] = "Context reached 80%. Prepare a handoff before changing tasks."
+    hud.update(caution, project: "orbit")
+    hud.renderPanel()
+    hud.snapshot("handoff")
+    var failed = m
+    failed["level"] = 1
+    failed["reason"] = "failed"
+    failed["progress"] = "Check failed"
+    failed["tests"] = "28/29 passed · 1 failed"
+    failed["recommendation"] = [
+      "setting": "Sol · High", "action": "Keep",
+      "why": "Inspect the first failure before changing the model or effort.",
+    ]
+    failed["advice"] = "Check the first failure before retrying."
+    hud.update(failed, project: "orbit")
+    hud.renderPanel()
+    precondition(hud.reading.testValue == "Failed" && hud.reading.checkSymbol == "xmark")
+    hud.snapshot("failed")
+    hud.setDraftPreview(true)
+    hud.draft = preview
+    hud.renderPanel()
+    precondition(hud.control.hasDraft && hud.reading.needsAttention)
+    hud.snapshot("failed-draft")
+    hud.setDraftPreview(false)
+    precondition(hud.draft == nil && !hud.control.hasDraft)
+    warning["reason"] = "stale"
+    warning["stale"] = true
+    warning["advice"] = "No recent activity. This is the last known reading."
+    hud.update(warning, project: "orbit")
+    hud.renderPanel()
+    precondition(
+      hud.reading.isHistorical && !hud.reading.needsAttention
+        && hud.reading.suggestedSetting == nil && hud.reading.accent == Terminal.slate)
+    hud.snapshot("stale")
+    var fullWindow = warning
+    fullWindow["stale"] = false
+    fullWindow["reason"] = "near-limit"
+    fullWindow["advice"] = "Save a short handoff before the next major change."
+    fullWindow["pct"] = 100.0
+    fullWindow["input"] = 258400
+    hud.update(fullWindow, project: "orbit")
+    hud.renderPanel()
+    precondition(hud.reading.remaining == "0 left")
+    hud.snapshot("full")
+    var excess = m
+    excess["input"] = 261000
+    excess["pct"] = 101.0
+    excess["reason"] = "near-limit"
+    hud.update(excess, project: "orbit")
+    hud.renderPanel()
+    precondition(hud.reading.remaining == "Over limit" && hud.reading.fraction == 1)
+    hud.snapshot("over-limit")
+    hud.update(
+      ["reason": "missing", "advice": "Start a Codex task in this project."],
+      project: "orbit")
+    hud.renderPanel()
+    precondition(hud.reading.pct == nil && hud.reading.badge == "Waiting for activity")
+    hud.snapshot("waiting")
+    hud.unavailable("Reconnecting in five seconds.")
+    hud.renderPanel()
+    precondition(hud.reading.pct == nil && hud.reading.suggestion == nil && hud.draft == nil)
+    hud.snapshot("offline")
     hud.close()
     hud.setEnabled(false)
     precondition(!hud.enabled && hud.target == nil && hud.popupAnchor == nil)
-    print("HUD placement, drag, live metrics, details, alerts and offline state OK")
+    print(
+      "HUD placement, pointer, pin, short displays, thresholds, live, stale and offline states OK")
   }
 
   private func snapshot(_ name: String) {

@@ -31,6 +31,20 @@ $ codex-sift show a1b2c3d4e5f6 --find coupon
 
 The demo cleans up its temporary log and ID. For a real run, use the ID printed by that run.
 
+## Try the context ring
+
+<img src="docs/images/hud.png" width="312" alt="Sift Live showing 31% context used, 178,296 tokens left and 29 passing tests in a sample project">
+
+The optional **Sift Live** HUD estimates how much of the current Codex context window remains. Click the ring to see cache reuse, test results and retries. Pin the HUD while typing or copy a handoff instruction before switching chats.
+
+Try the [offline demo](https://github.com/Aniket-pd/sift/releases/download/v0.10.0/sift-hud-demo.html) in your browser, or generate it locally. It uses sample data and needs no account.
+
+```sh
+python3 sift demo --hud sift-hud.html
+```
+
+Open the new HTML file and move the slider to 80% or 90%. For real sessions, see the [Mac installation and terminal watcher guide](docs/guide.md#watch-a-codex-task).
+
 ## Use it in your project
 
 Run these from the Sift repository to install a single file. The PATH change lasts for this shell.

@@ -41,10 +41,15 @@ def parser():
     commands = p.add_subparsers(
         dest="action", required=True, metavar="COMMAND", title="commands"
     )
-    commands.add_parser(
+    example = commands.add_parser(
         "demo",
         help="Try a preview and lookup with a temporary example",
-        description="Use a synthetic test log offline. No project or account needed.",
+        description="Try a synthetic test log or the offline HUD. No project or account needed.",
+    )
+    example.add_argument(
+        "--hud",
+        metavar="FILE.html",
+        help="Write an interactive HUD demo with sample data to a new HTML file",
     )
     run = commands.add_parser(
         "run",
@@ -217,9 +222,12 @@ def _dispatch():
         if a.lines == "":
             p.error("--lines needs a line number or range, e.g. --lines 12:20")
     if a.action == "demo":
-        from .demo import demo
+        from .demo import demo, hud_demo
 
-        demo()
+        if a.hud is not None:
+            hud_demo(a.hud)
+        else:
+            demo()
         return 0
     if a.action in ("run", "filter"):
         argv = []

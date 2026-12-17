@@ -1,11 +1,41 @@
 """Walk through a real preview and lookup using an isolated, generated log."""
 
+from importlib.resources import files
 from io import BytesIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .logs import LIMIT, capture, show
 from .project import executable
 from .store import Store
+
+
+def hud_demo(filename):
+    """Render the real panel with synthetic input, without the live connection."""
+    target = Path(filename).expanduser()
+    if target.suffix.lower() != ".html":
+        raise ValueError("Choose a new .html file, for example sift-hud.html")
+    package = files("codex_sift")
+    panel = package.joinpath("panel.html").read_text(encoding="utf-8")
+    page = package.joinpath("hud_demo.html").read_text(encoding="utf-8")
+    for slot, start, end in (
+        ("/* PANEL_CSS */", "<style>", "</style>"),
+        ("<!-- PANEL -->", "<main>", "</main>"),
+        ("/* PANEL_RENDER */", "<script>", "// Live connection"),
+    ):
+        _, found, after = panel.partition(start)
+        body, stop, _ = after.partition(end)
+        if not found or not stop or page.count(slot) != 1:
+            raise ValueError(
+                "Cannot assemble the HUD preview. Check the Sift installation."
+            )
+        page = page.replace(slot, body.strip())
+    try:
+        with target.open("x", encoding="utf-8", newline="\n") as output:
+            output.write(page)
+    except FileExistsError:
+        raise ValueError(f"{target} already exists. Choose a new .html file.") from None
+    print(f"Open {target} in a browser. The demo uses sample data and works offline.")
 
 
 def demo():

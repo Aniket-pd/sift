@@ -12,6 +12,12 @@ struct PickerWindow: Equatable, Sendable {
       && abs(bounds.width - rect.width) <= 12 && abs(bounds.height - rect.height) <= 12
   }
 
+  // The app can switch focus to a different window between locating the
+  // model picker and sampling the editor, even with identical window frames.
+  func ownsDraft(_ frame: CGRect, root: CFTypeRef, picker: CFTypeRef, editor: CFTypeRef) -> Bool {
+    matches(frame) && CFEqual(root, picker) && CFEqual(root, editor)
+  }
+
   var strip: CGRect {
     let h = min(188, bounds.height * 0.45)
     return CGRect(x: bounds.minX, y: bounds.maxY - h, width: bounds.width, height: h)
@@ -222,8 +228,11 @@ actor ModelPicker {
     guard !Task.isCancelled, AXIsProcessTrusted(), window.id == windowID, pid == window.pid,
       let app, let selected, scoreButton(selected) > 0,
       let root = AXRead.element(app, kAXFocusedWindowAttribute),
+      let bounds = AXRead.frame(root),
+      let pickerWindow = AXRead.element(selected, kAXWindowAttribute),
       let editor = AXRead.element(app, kAXFocusedUIElementAttribute),
-      let parent = AXRead.element(editor, kAXWindowAttribute), CFEqual(root, parent),
+      let parent = AXRead.element(editor, kAXWindowAttribute),
+      window.ownsDraft(bounds, root: root, picker: pickerWindow, editor: parent),
       let frame = AXRead.frame(editor),
       let role = AXRead.value(editor, kAXRoleAttribute) as? String,
       window.acceptsEditor(

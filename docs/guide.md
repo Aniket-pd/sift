@@ -20,7 +20,11 @@ Click **Sift** in the Mac menu bar. The percentage estimates context use from th
 
 ### Live HUD in the Codex Mac app
 
-When Codex is in front, look near the bottom of the window for a small ring. The arc shows context usage. Blue means normal, orange or red calls for attention, and gray means Sift is waiting or offline. Click the ring to see the current suggestion, inferred task, cache reuse, tests and retries. Expand **Task details** for model, effort and usage. Click again to close.
+<img src="images/ring.png" width="30" alt="31 percent used"> When Codex is in front, the circular button shows the estimated percentage of context used. Green indicates normal usage. Amber and red call for attention, including at 80% and 90% usage. Gray means waiting, inactive or offline. An unfinished task without new activity for 30 minutes shows its last reading and stops recommending changes.
+
+Click the ring to open the HUD. Check the project name before acting. Sift follows the latest main thread in the chosen checkout, which can differ from the visible chat. **Details** reveals usage and verification. **Pin** keeps the HUD open while you type in the same Codex window. The extra space above the composer is an estimate. **Handoff** copies an instruction to paste in the intended chat. The note is saved only when the command runs. **Report** opens the local report. Click the ring again or use the close button to dismiss the HUD.
+
+For a separate local build, run `python3 macos/install.py --stage "dist/Sift Live Preview.app"` with an unused destination. This creates an ad hoc signed app with separate settings and leaves the installed CLI alone. Use `python3 macos/install.py --self-check --snapshots ./hud-preview` for synthetic screenshots in a new or empty directory.
 
 The ring floats above Codex and leaves the app and model picker unchanged. By default Sift estimates the composer position from window bounds. Drag the ring to save a manual position. This mode needs no Accessibility or screen recording access.
 
@@ -48,6 +52,8 @@ codex-sift watch
 codex-sift watch --once --json
 codex-sift watch --session abcdef
 ```
+
+Interactive terminals show a segmented meter and estimated tokens remaining. Set `NO_COLOR=1` to disable color. Use `--once` for a plain snapshot or `--json` for scripts.
 
 The continuous watcher checks for new events every two seconds and follows the most recently updated local main thread in the project. With multiple Codex chats open, use a unique thread prefix to pin the CLI watcher. Stop with Ctrl+C. The CLI uses the terminal bell for alerts. The unpinned report follows the watcher and marks the monitor paused after 25 seconds without updates. A report generated with `report --session` stays on that thread.
 
@@ -80,7 +86,7 @@ High, medium and low describe rule strength. They are not probabilities. Ambiguo
 
 Use **Sift → Preview copied prompt** to evaluate the text you copied. This reads the clipboard once, only on that menu action. For automatic previews, choose **Sift → Preview focused Codex drafts** and confirm. This separately opts into reading unsent text in any foreground Codex project. It requires picker tracking and macOS Accessibility access. Switch it off from the same menu.
 
-While aligned, Sift samples a focused multiline text area immediately above the recognized picker. After three matching samples a mint dot indicates a preview. Hover or click the ring to see the draft recommendation. Existing warnings retain their alert icon. The preview clears on a changed or empty field, loss of focus or lost alignment. If Codex does not expose a matching editor, use the copied prompt option. This check relies on accessibility roles and geometry, so a different multiline editor in the same position could match.
+While aligned, Sift samples a focused multiline text area immediately above the recognized picker. After three matching samples a blue dot indicates a preview. Hover or click the ring to see the draft recommendation. Warnings remain visible separately. The preview clears on a changed or empty field, loss of focus or lost alignment. If Codex does not expose a matching editor, use the copied prompt option. This check relies on accessibility roles and geometry, so a different multiline editor in the same position could match.
 
 Both options use the bundled CLI locally. Mac previews accept up to 8 KiB. The CLI reads up to 8 KiB on standard input and returns only structured labels and advice. Avoid putting private prompts in shell history.
 

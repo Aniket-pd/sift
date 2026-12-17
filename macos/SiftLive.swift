@@ -1,8 +1,40 @@
 import Cocoa
 
+// A watcher can print a valid first line and immediately exit. Only a
+// sustained stream of readings earns a fresh retry budget.
+private struct MonitorRecovery {
+  private var firstReading: TimeInterval?
+  private var failures = 0
+
+  mutating func received(at now: TimeInterval) {
+    if let firstReading {
+      if now - firstReading >= 20 { failures = 0 }
+    } else {
+      firstReading = now
+    }
+  }
+
+  mutating func shouldRetry() -> Bool {
+    failures += 1
+    firstReading = nil
+    return failures <= 3
+  }
+
+  static func selfCheck() {
+    var reconnect = MonitorRecovery()
+    for attempt in 1...4 {
+      reconnect.received(at: Double(attempt * 5))
+      precondition(reconnect.shouldRetry() == (attempt <= 3))
+    }
+    reconnect.received(at: 30)
+    reconnect.received(at: 50)
+    precondition(reconnect.shouldRetry())
+  }
+}
+
 // A menu bar accessory. All parsing stays in the same offline Python monitor as the CLI.
 @main @MainActor
-final class SiftLive: NSObject, NSApplicationDelegate {
+final class SiftLive: NSObject, NSApplicationDelegate, NSMenuDelegate {
   static func main() {
     let app = NSApplication.shared
     let delegate = SiftLive()
@@ -22,6 +54,8 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   private var advisedAt = Date.distantPast
   let taskType = NSMenuItem()
   let outcome = NSMenuItem()
+  private var currentTurn: String?
+  private var openedTurn: String?
   var saving = false
   let context = NSMenuItem()
   let cache = NSMenuItem()
@@ -35,10 +69,11 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   var pipe: Pipe?
   var monitor: Process?
   var pending = Data()
+  private var generation = 0
   var notice: NSPanel?
   var quitting = false
   var lastUpdate = Date()
-  var retries = 0
+  private var recovery = MonitorRecovery()
   var pausedUntil = Date.distantPast
   let overlay = ComposerHUD()
   let showRing = NSMenuItem()
@@ -55,6 +90,7 @@ final class SiftLive: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     menu.autoenablesItems = false
+    menu.delegate = self
     item.button?.title = "Sift …"
     item.menu = menu
     draftAdvice.isEnabled = false
@@ -122,17 +158,31 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     menu.addItem(endPanel)
     updatePanelMenu()
     overlay.openReport = { [weak self] in self?.report() }
+    overlay.copyHandoff = { [weak self] in self?.writeHandoff(.general) ?? false }
+    overlay.reconnect = { [weak self] in
+      guard let self else { return }
+      guard self.validRoot else {
+        self.choose()
+        return
+      }
+      self.recovery = MonitorRecovery()
+      self.start()
+    }
     menu.addItem(.separator())
     action("Open context report", #selector(report))
     action("Copy handoff instruction", #selector(copyHandoff))
     menu.addItem(.separator())
-    snooze.title = "Mute alerts for 30 minutes"
+    if !selfTest, let expiry = defaults.object(forKey: "mutedUntil") as? Date, expiry > Date() {
+      pausedUntil = expiry
+    }
+    snooze.title = pausedUntil > Date() ? "Resume alerts" : "Mute alerts for 30 minutes"
     snooze.target = self
     snooze.action = #selector(mute)
     menu.addItem(snooze)
     action("Choose project…", #selector(choose))
     action("Quit Sift", #selector(quit))
     if selfTest {
+      MonitorRecovery.selfCheck()
       render([
         "pct": 91.2, "cache": 97.0, "active": true, "advice": "Check this project.",
         "fresh": 1209, "output": 50, "calls": 2, "tools": 7, "retries": 1, "rereads": 2,
@@ -146,6 +196,11 @@ final class SiftLive: NSObject, NSApplicationDelegate {
       precondition(notice?.contentView?.subviews.count == 2)
       precondition(taskType.title.contains("Feature") && taskType.title.contains("Auto"))
       precondition(taskType.submenu?.items.last?.state == .on)
+      let scratch = NSPasteboard.withUniqueName()
+      precondition(writeHandoff(scratch))
+      precondition(scratch.string(forType: .string)?.contains("Omit secrets") == true)
+      precondition(scratch.string(forType: .string)?.contains("current chat") == true)
+      scratch.releaseGlobally()
       refreshLabels([
         "id": "012345abcdef", "task": "review", "task_source": "manual", "calls": 1,
         "phase": "completed",
@@ -156,10 +211,29 @@ final class SiftLive: NSObject, NSApplicationDelegate {
         (outcome.submenu?.items.first?.representedObject as? [String]) == [
           "label", "012345abcdef", "--outcome", "solved",
         ])
+      menuWillOpen(menu)
+      precondition(canLabel("012345abcdef"))
+      refreshLabels(["id": "abcdef012345", "calls": 1, "phase": "completed"])
+      precondition(!canLabel("012345abcdef") && !canLabel("abcdef012345"))
+      menuWillOpen(menu)
+      precondition(canLabel("abcdef012345"))
       mute()
       notice = nil
       render(["notify": true, "advice": "Muted test"])
       precondition(notice == nil && !outcome.isEnabled && !taskType.isEnabled)
+      panelURL = "synthetic"
+      showUnavailable("Offline", hint: "Reconnecting")
+      precondition(panelURL == nil && !taskType.isEnabled && !outcome.isEnabled)
+      precondition(item.button?.toolTip == "Reconnecting" && suggested.isHidden)
+      precondition(info.title == "Offline" && !validRoot)
+      precondition(
+        [context, cache, checks, tools, tokens, progress, config].allSatisfy { $0.isHidden })
+      render([
+        "stale": true, "phase": "unfinished", "id": "test", "calls": 2, "pct": 82,
+        "reason": "stale",
+      ])
+      precondition(!context.isHidden && info.title.contains("Last reading") && !taskType.isEnabled)
+      print("Offline reset, last-known data and private handoff clipboard OK")
       ComposerHUD.selfCheck()
       print("Menu bar, metric bindings, alert panel and mute OK")
       if Bundle.main.path(forResource: "codex-sift", ofType: nil) != nil {
@@ -184,12 +258,13 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     {
       root = CommandLine.arguments[flag + 1]
     }
-    if root.isEmpty || !FileManager.default.fileExists(atPath: root) {
+    if !validRoot {
+      root = ""
+      showUnavailable("Choose project", hint: "Choose a project folder to start monitoring.")
       choose()
     } else {
       start()
     }
-    overlay.start()
     if CommandLine.arguments.contains("--request-picker-access"), overlay.following,
       !AXIsProcessTrusted()
     {
@@ -198,12 +273,13 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
-        if self.pausedUntil < Date() { self.snooze.title = "Mute alerts for 30 minutes" }
+        if self.pausedUntil != .distantPast && self.pausedUntil <= Date() {
+          self.pausedUntil = .distantPast
+          self.defaults.removeObject(forKey: "mutedUntil")
+          self.snooze.title = "Mute alerts for 30 minutes"
+        }
         if self.monitor != nil && Date().timeIntervalSince(self.lastUpdate) > 40 {
-          self.item.button?.title = "Sift offline"
-          self.overlay.unavailable("Monitor offline. Check the selected project.")
-          self.hint.stringValue = "Monitor stopped responding. Reconnecting…"
-          self.monitor?.terminate()
+          self.connectionLost()
         }
       }
     }
@@ -226,9 +302,19 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     menu.addItem(parent)
   }
 
+  func menuWillOpen(_ menu: NSMenu) {
+    if menu === self.menu { openedTurn = currentTurn }
+  }
+
+  private func canLabel(_ id: String) -> Bool {
+    !id.isEmpty && openedTurn == id && currentTurn == id
+  }
+
   func refreshLabels(_ m: [String: Any]) {
     let id = m["id"] as? String
-    let ready = (m["calls"] as? Int ?? 0) > 0 && id != nil && !saving
+    let ready =
+      (m["calls"] as? Int ?? 0) > 0 && id != nil && !saving && (m["stale"] as? Bool != true)
+    currentTurn = ready ? id : nil
     for (parent, key, title) in [
       (taskType, "task", "Task type"), (outcome, "outcome", "Turn outcome"),
     ] {
@@ -252,7 +338,12 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   }
 
   @objc func saveLabel(_ sender: NSMenuItem) {
-    guard !saving, let args = sender.representedObject as? [String], args.count == 4 else { return }
+    guard validRoot, !saving, let args = sender.representedObject as? [String], args.count == 4
+    else { return }
+    guard canLabel(args[1]) else {
+      alert("The active turn changed. Reopen the Sift menu to label the current turn.")
+      return
+    }
     let p = process(args)
     p.standardOutput = FileHandle.nullDevice
     saving = true
@@ -290,7 +381,52 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     return p
   }
 
+  private var validRoot: Bool {
+    guard !root.isEmpty, root.hasPrefix("/") else { return false }
+    var directory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: root, isDirectory: &directory)
+      && directory.boolValue
+  }
+
+  private func showUnavailable(_ title: String, hint message: String) {
+    panelURL = nil
+    updatePanelMenu()
+    refreshLabels([:])
+    notice?.orderOut(nil)
+    suggested.isHidden = true
+    suggested.toolTip = nil
+    for field in [context, cache, checks, tools, tokens, progress, config] {
+      field.isHidden = true
+      field.title = ""
+    }
+    info.title = title
+    item.button?.title = "Sift · " + title
+    item.button?.image = nil
+    item.button?.toolTip = message
+    hint.stringValue = message
+    overlay.unavailable(message)
+  }
+
+  private func connectionLost() {
+    stop()
+    let retry = recovery.shouldRetry() && validRoot && !quitting
+    if !retry { panelEnabled = false }
+    copyWhenReady = false
+    showUnavailable(
+      "Offline",
+      hint: retry
+        ? "Monitor stopped. Reconnecting in five seconds."
+        : "Choose a project again to restart the monitor.")
+    guard retry else { return }
+    let ticket = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+      guard let self, self.generation == ticket, !self.quitting else { return }
+      self.start()
+    }
+  }
+
   func stop() {
+    generation += 1
     pipe?.fileHandleForReading.readabilityHandler = nil
     monitor?.terminationHandler = nil
     if monitor?.isRunning == true { monitor?.terminate() }
@@ -301,11 +437,16 @@ final class SiftLive: NSObject, NSApplicationDelegate {
 
   func start() {
     stop()
-    refreshLabels([:])
-    overlay.close()
+    guard validRoot else {
+      showUnavailable("Choose project", hint: "Choose an accessible project folder.")
+      overlay.stop()
+      return
+    }
+    showUnavailable("Connecting", hint: "Waiting for local Codex activity.")
     overlay.update(
       ["reason": "missing", "advice": "Waiting for local Codex activity."],
       project: URL(fileURLWithPath: root).lastPathComponent)
+    overlay.start()
     defaults.set(root, forKey: "project")
     item.button?.title = "Sift …"
     lastUpdate = Date()
@@ -343,29 +484,20 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     p.terminationHandler = { [weak self] proc in
       DispatchQueue.main.async {
         guard let self, self.monitor === proc, !self.quitting else { return }
-        self.item.button?.title = "Sift offline"
-        self.overlay.unavailable("Monitor offline. Check the selected project.")
-        self.hint.stringValue =
-          "Check Python 3 and access to the project. Choose the project again to retry."
-        self.retries += 1
-        if self.retries <= 3 {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            if self?.monitor === proc { self?.start() }
-          }
-        }
+        self.connectionLost()
       }
     }
     do { try p.run() } catch {
-      item.button?.title = "Sift offline"
-      overlay.unavailable("Could not start the local monitor.")
-      hint.stringValue = "Could not run Python 3. Choose the project again to retry."
-      stop()
+      connectionLost()
     }
   }
 
   func render(_ m: [String: Any]) {
+    for field in [context, cache, checks, tools, tokens, progress, config] {
+      field.isHidden = false
+    }
     lastUpdate = Date()
-    retries = 0
+    recovery.received(at: ProcessInfo.processInfo.systemUptime)
     overlay.update(m, project: URL(fileURLWithPath: root).lastPathComponent)
     let number: (String) -> String = { k in (m[k] as? Int)?.formatted() ?? "—" }
     let percent: (String) -> String = { k in
@@ -373,20 +505,21 @@ final class SiftLive: NSObject, NSApplicationDelegate {
       return String(format: "%.1f%%", n.doubleValue)
     }
     let active = m["active"] as? Bool ?? false
+    let reading = HUDReading(data: m, project: "")
+    let status = reading.isHistorical ? "Last reading" : active ? "Working" : "Idle"
     let severity = m["level"] as? Int ?? 0
-    let pct = (m["pct"] as? NSNumber).map { String(format: "%.0f%%", $0.doubleValue) } ?? "–"
+    let pct = reading.pct.map { $0 > 100 ? "100+%" : reading.percentLabel + "%" } ?? "–"
     let icon =
       severity == 2
       ? "exclamationmark.triangle.fill"
       : (severity == 1 ? "exclamationmark.circle" : "gauge.with.dots.needle.50percent")
     item.button?.image = NSImage(systemSymbolName: icon, accessibilityDescription: "Codex context")
     item.button?.imagePosition = .imageLeading
-    item.button?.title = " Sift \(pct)"
+    item.button?.title = reading.isHistorical ? " Sift · Last \(pct)" : " Sift \(pct)"
     info.title =
-      "\(URL(fileURLWithPath:root).lastPathComponent)  ·  \(active ? "Working" : "Idle")  ·  \(number("calls")) requests"
+      "\(URL(fileURLWithPath:root).lastPathComponent)  ·  \(status)  ·  \(number("calls")) requests"
     config.title =
       "\(m["model"] as? String ?? "Unknown model")    ·    \(m["effort"] as? String ?? "unknown") effort"
-    let reading = HUDReading(data: m, project: "")
     let recommendation = reading.suggestedSetting
     suggested.isHidden = recommendation == nil
     suggested.title = recommendation ?? ""
@@ -401,9 +534,9 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     progress.title = m["progress"] as? String ?? "Waiting for a task"
     let message = m["advice"] as? String ?? ""
     hint.stringValue = message
-    item.button?.toolTip = context.title + "\n" + tools.title + "\n" + message
-    if m["notify"] as? Bool == true && Date() >= pausedUntil {
-      alert(message)
+    item.button?.toolTip = info.title + "\n" + context.title + "\n" + tools.title + "\n" + message
+    if !reading.isHistorical, m["notify"] as? Bool == true && Date() >= pausedUntil {
+      alert(message, accent: reading.accent)
     } else if let recommendation, let id = m["id"] as? String,
       let action = reading.suggestion?["action"] as? String, action != "Keep",
       active, severity == 0, !selfTest, Date() >= pausedUntil,
@@ -417,7 +550,7 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   }
 
   // A transient, non-activating panel avoids interrupting typing or requesting notification access.
-  func alert(_ message: String) {
+  func alert(_ message: String, accent: NSColor = Terminal.cursor) {
     guard let screen = item.button?.window?.screen ?? NSScreen.main else { return }
     notice?.orderOut(nil)
     let bounds = screen.visibleFrame
@@ -433,17 +566,18 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     let box = NSView(frame: NSRect(origin: .zero, size: rect.size))
     box.wantsLayer = true
-    box.layer?.cornerRadius = 16
-    box.layer?.backgroundColor =
-      NSColor(srgbRed: 0.08, green: 0.18, blue: 0.15, alpha: 0.98).cgColor
-    let title = NSTextField(labelWithString: "Sift   ·   Codex")
-    title.textColor = NSColor(srgbRed: 0.78, green: 0.94, blue: 0.56, alpha: 1)
-    title.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+    box.layer?.cornerRadius = 9
+    box.layer?.backgroundColor = Terminal.base.cgColor
+    box.layer?.borderColor = Terminal.rgb(61, 80, 90).cgColor
+    box.layer?.borderWidth = 1
+    let title = NSTextField(labelWithString: ">_ sift / codex")
+    title.textColor = accent
+    title.font = NSFont.monospacedSystemFont(ofSize: 14, weight: .bold)
     title.frame = NSRect(x: 18, y: 81, width: 328, height: 20)
     box.addSubview(title)
     let detail = NSTextField(wrappingLabelWithString: message)
-    detail.font = NSFont.systemFont(ofSize: 14)
-    detail.textColor = .white
+    detail.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    detail.textColor = Terminal.ink
     detail.frame = NSRect(x: 18, y: 6, width: 328, height: 70)
     box.addSubview(detail)
     panel.contentView = box
@@ -455,12 +589,23 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   @objc func mute() {
     let resume = pausedUntil > Date()
     pausedUntil = resume ? .distantPast : Date().addingTimeInterval(1800)
+    if !selfTest {
+      if resume {
+        defaults.removeObject(forKey: "mutedUntil")
+      } else {
+        defaults.set(pausedUntil, forKey: "mutedUntil")
+      }
+    }
     snooze.title = resume ? "Mute alerts for 30 minutes" : "Resume alerts"
     notice?.orderOut(nil)
   }
   @objc func openHUD() {
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
+      guard self.validRoot else {
+        self.choose()
+        return
+      }
       self.overlay.openFromMenu(self.item.button)
     }
   }
@@ -470,10 +615,14 @@ final class SiftLive: NSObject, NSApplicationDelegate {
       panelEnabled
       ? (panelURL == nil ? "Starting local panel…" : "Copy in-app HUD link")
       : "Start panel and copy HUD link"
-    panelMenu.isEnabled = !panelEnabled || panelURL != nil
+    panelMenu.isEnabled = validRoot && (!panelEnabled || panelURL != nil)
   }
 
   @objc func copyPanel() {
+    guard validRoot else {
+      choose()
+      return
+    }
     guard let link = panelURL else {
       panelEnabled = true
       copyWhenReady = true
@@ -492,6 +641,10 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   }
 
   @objc func toggleRing() {
+    guard validRoot || overlay.enabled else {
+      choose()
+      return
+    }
     overlay.setEnabled(!overlay.enabled)
     showRing.state = overlay.enabled ? .on : .off
     refreshPickerMenu()
@@ -533,12 +686,16 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     if overlay.previewsDrafts {
       overlay.setDraftPreview(false)
     } else {
+      guard validRoot else {
+        choose()
+        return
+      }
       let prompt = NSAlert()
       prompt.messageText = "Preview unsent Codex drafts?"
       prompt.informativeText = """
         While the ring follows the picker, Sift reads the focused text area above it in the frontmost Codex window, in any project. Drafts up to 8 KB are classified locally. Sift never saves them or sends them to a model.
 
-        A mint dot marks a preview. Hover or click for advice. You still choose the model and effort. Turn this off here anytime.
+        A blue dot marks a preview. Hover or click for advice. You still choose the model and effort. Turn this off here anytime.
         """
       prompt.addButton(withTitle: "Enable Preview")
       prompt.addButton(withTitle: "Cancel")
@@ -555,6 +712,10 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   @objc func togglePicker() {
     if overlay.following {
       overlay.setFollowing(false)
+      return
+    }
+    guard validRoot else {
+      choose()
       return
     }
     if !AXIsProcessTrusted() {
@@ -591,6 +752,11 @@ final class SiftLive: NSObject, NSApplicationDelegate {
   }
 
   @objc func report() {
+    guard validRoot else {
+      choose()
+      return
+    }
+    let project = root
     let p = process(["report"])
     let output = Pipe()
     p.standardOutput = output
@@ -598,6 +764,7 @@ final class SiftLive: NSObject, NSApplicationDelegate {
       let data = output.fileHandleForReading.readDataToEndOfFile()
       let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
       DispatchQueue.main.async {
+        guard self?.root == project else { return }
         if proc.terminationStatus == 0 && !path.isEmpty {
           NSWorkspace.shared.open(URL(fileURLWithPath: path))
         } else {
@@ -608,19 +775,39 @@ final class SiftLive: NSObject, NSApplicationDelegate {
     do { try p.run() } catch { hint.stringValue = "Could not start the report." }
   }
   @objc func copyHandoff() {
-    let board = NSPasteboard.general
+    if !writeHandoff(.general) { alert("Could not copy the handoff instruction.") }
+  }
+  private func writeHandoff(_ board: NSPasteboard) -> Bool {
     board.clearContents()
-    board.setString(
-      "Save a concise project handoff using ~/.local/bin/codex-sift handoff --goal '...' --done '...' --file '...' --next '...'. Include verified progress, constraints and next steps. Omit secrets and raw logs.",
+    return board.setString(
+      "In the current chat's project, save a concise handoff using codex-sift handoff --goal '...' --done '...' --file '...' --next '...'. Use ~/.local/bin/codex-sift if available. If Sift is unavailable, write the handoff here. Include verified progress, constraints and next steps. Omit secrets and raw logs.",
       forType: .string)
   }
+  // Match the CLI's checkout identity for labels, reports and handoffs.
+  static func checkout(for folder: URL) -> String {
+    let original = folder.resolvingSymlinksInPath().standardizedFileURL
+    var directory = original
+    while true {
+      if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".git").path) {
+        return directory.path
+      }
+      let parent = directory.deletingLastPathComponent()
+      if directory.path == "/" || parent.path == directory.path { return original.path }
+      directory = parent
+    }
+  }
+
   @objc func choose() {
     let picker = NSOpenPanel()
     picker.canChooseFiles = false
     picker.canChooseDirectories = true
     picker.prompt = "Watch project"
     if picker.runModal() == .OK, let folder = picker.url {
-      root = folder.path
+      let checkout = Self.checkout(for: folder)
+      if root != checkout { overlay.close() }
+      root = checkout
+      recovery = MonitorRecovery()
+      copyWhenReady = false
       start()
     }
   }

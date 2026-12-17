@@ -1,5 +1,13 @@
 # Changes
 
+## 0.10.0
+
+- Read context use on a draggable Mac ring, pin the terminal-style HUD and copy a handoff instruction.
+- Try the offline browser preview with `codex-sift demo --hud sift-hud.html`.
+- See remaining tokens in the live browser panel, local report and interactive terminal watcher.
+- Mark stale readings, bound reconnect attempts and wait for compatible counters after model changes.
+- Build a separate Mac preview with `--stage` or run isolated UI checks with `--self-check`.
+
 ## 0.9.0
 
 First standalone open-source release of Sift.

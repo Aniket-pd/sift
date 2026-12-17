@@ -1,109 +1,250 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>Sift · Live HUD</title>
 <style>
 *{box-sizing:border-box}
-:root{color-scheme:dark;--accent:#83c5ff;--fill:#1288fc;--state:#86dfb2;--quiet:#b5b5b5;--edge:#3a3a3a}
-body{margin:0;background:#121212;color:#f3f3f3;font:14px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
-body[data-level="1"]{--accent:#ffc475;--fill:#ffaf39;--state:#ffc475}
-body[data-level="2"]{--accent:#ff988e;--fill:#ff6757;--state:#ff988e}
-main{max-width:490px;margin:0 auto;padding:clamp(10px,4vw,23px)}
-header,section div,details div,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
-header{margin:4px 2px 17px}
-h1{font-size:18px;font-weight:600;margin:0;display:flex;align-items:center;gap:9px}
-#state{font-size:13px;color:var(--state);font-weight:500}
-article{background:#222;border:1px solid var(--edge);border-radius:18px;overflow:hidden}
-section,details{padding:17px 18px}
-#context{color:var(--accent);font-size:21px;font-weight:600}
-.bar{height:9px;background:#454545;border-radius:10px;overflow:hidden;position:relative;margin:6px 0}
-.bar i{height:100%;width:0;background:var(--fill);border-radius:inherit}
-.bar:before,.bar:after{content:"";position:absolute;left:80%;height:100%;border-left:1px solid #2228}.bar:after{left:90%}
-small,details,footer,#count,.row{color:var(--quiet);font-size:13px}
-.stats{margin:18px 0;align-items:start}
-.stats span{display:grid;gap:4px}.stats b{font-size:17px}
-b{font-weight:550;color:#f5f5f5;overflow-wrap:anywhere;text-align:right}
-.stats b{text-align:left}
-.row{margin-top:8px}
-#pick{border-top:1px solid var(--edge);margin-top:15px;padding-top:13px}
-#pick strong{display:block;color:#c7ef91;font-size:16px;margin:3px 0}
-#pick small{display:block}
-#freshChoice{margin-top:8px;color:#e0e3ea}
-p{margin:14px 0 0;border-top:1px solid var(--edge);padding-top:13px;font-size:14px;color:var(--state)}
-details{border-top:1px solid var(--edge);padding-top:13px;padding-bottom:13px}
-summary{cursor:pointer;font-weight:550;color:#eee}summary:focus-visible{outline:2px solid var(--accent)}
-details div{margin-top:10px}
-footer{margin:14px 2px;flex-wrap:wrap;font-size:12px}
-[hidden]{display:none}
-@media(max-width:300px){.stats{flex-wrap:wrap}section{padding:12px}}
+:root{
+ color-scheme:dark;
+ --bg:#0b1014;--chrome:#111a20;--edge:#2a3942;--text:#e7edf2;
+ --muted:#9caeb9;--mint:#67ff9a;--amber:#ffc366;--red:#ff766d;--cyan:#77d9ff;
+ --tone:var(--muted);--pad:clamp(12px,4vw,18px);
+}
+body{
+ margin:0;background:var(--bg);color:var(--text);
+ font:13px/1.45 ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+ font-variant-numeric:tabular-nums;font-variant-ligatures:none;overflow-wrap:anywhere;
+}
+body[data-level="0"]{--tone:var(--mint)}
+body[data-level="1"]{--tone:var(--amber)}
+body[data-level="2"]{--tone:var(--red)}
+main{max-width:458px;margin:auto;padding:clamp(7px,2.5vw,16px)}
+article{border:1px solid var(--edge);border-radius:8px}
+header,h1,#state,.reading,.line,summary{display:flex;align-items:center;gap:8px}
+header,.line{justify-content:space-between}
+header{padding:10px var(--pad);flex-wrap:wrap;background:var(--chrome);border-bottom:1px solid var(--edge);border-radius:7px 7px 0 0}
+h1,h2,p,dl,dd{margin:0}
+h1{font-size:17px;letter-spacing:-.5px}
+h1 span{color:var(--mint);letter-spacing:-1.5px}
+#state,h2,#stats dt{font-size:12px;letter-spacing:.05em;text-transform:uppercase}
+#state{color:var(--tone);font-weight:600;gap:7px}
+#state::before{content:"";width:7px;height:7px;background:currentColor;flex:none}
+.reading{padding:16px var(--pad);gap:clamp(12px,4.4vw,22px)}
+.gauge{position:relative;display:grid;place-items:center;width:clamp(86px,26vw,110px);aspect-ratio:1;flex:none}
+.gauge svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+#arc{stroke:var(--tone);stroke-dasharray:100;stroke-dashoffset:100}
+#arc[data-empty]{visibility:hidden}
+@media(prefers-reduced-motion:no-preference){#arc{transition:stroke-dashoffset .22s ease}}
+#context{color:var(--tone);font-size:clamp(18px,6vw,23px);font-weight:700;letter-spacing:-.055em}
+#context.long{font-size:clamp(15px,5vw,19px)}
+h2{color:var(--muted);font-weight:500}
+#count{font-size:clamp(13px,3.6vw,14px);margin-top:4px}
+#remaining{font-size:clamp(14px,5vw,19px);font-weight:650;letter-spacing:-.03em;margin-top:2px}
+#remaining:not([hidden])+#count{font-size:12px;margin-top:1px;color:var(--muted)}
+#turn,dt,#stamp,#pickWhy,#freshChoice{color:var(--muted)}
+#turn{font-size:12px;margin-top:6px}
+#stats{display:grid;grid-template-columns:1.1fr .9fr 1fr;border-block:1px solid var(--edge)}
+#stats>div{padding:11px var(--pad)}
+#stats div+div{border-left:1px solid var(--edge)}
+#stats dd{font-size:17px;line-height:1.25;font-weight:600;letter-spacing:-.03em;margin-top:3px}
+#tests[data-check="passed"]{color:var(--mint)}
+#tests[data-check="failed"]{color:var(--red)}
+#tests[data-check="recheck"]{color:var(--amber)}
+#summary{padding:14px var(--pad);display:grid;gap:6px}
+.line{align-items:baseline}
+.line dd{min-width:0;text-align:right}
+.line dt{flex:none;max-width:50%}
+#pickSetting{color:var(--cyan)}
+#advice{margin:0 var(--pad) 14px;border-left:2px solid var(--tone);padding-left:10px;color:var(--tone)}
+details{border-top:1px solid var(--edge)}
+summary{padding:10px var(--pad);cursor:pointer;list-style:none;min-height:44px;border-radius:0 0 7px 7px;flex-wrap:wrap}
+summary::-webkit-details-marker{display:none}
+.disclosure::before{content:"[+] ";color:var(--cyan);font-weight:bold}
+details[open] .disclosure::before{content:"[-] "}
+button{font:inherit;color:var(--cyan);background:transparent;border:1px solid currentColor;border-radius:4px;padding:6px 10px;margin-top:10px;cursor:pointer}
+summary:hover,button:hover{background:var(--chrome)}
+:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+summary:focus-visible{outline-offset:-4px}
+#stamp{margin-left:auto;font-size:12px}
+.more{padding:0 var(--pad) 15px;display:grid;gap:7px}
+#pick{border-top:1px solid var(--edge);margin-top:4px;padding-top:12px}
+#pickWhy,#freshChoice{margin-top:5px}
+[hidden]{display:none!important}
+@media(max-width:390px){
+ #stats dt{font-size:11px;letter-spacing:0}
+ #stats>div{padding-inline:10px}
+ #stats dd{font-size:15px}
+ .line,summary{font-size:12px}
+ .line dt{max-width:42%}
+}
+@media(max-width:319px){
+ h1{font-size:15px}
+ #state{font-size:11px;letter-spacing:0}
+ #stats{grid-template-columns:1fr;padding:7px var(--pad)}
+ #stats>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 0}
+ #stats div+div{border:0}
+ #stats dd{font-size:14px;margin:0;text-align:right}
+ #count,#turn{font-size:12px}
+ summary{row-gap:2px}
+ #stamp{margin-left:0;flex-basis:100%;padding-left:4ch}
+}
+@media(max-width:245px){.reading{flex-direction:column;text-align:center}}
 </style>
+</head>
+<body>
 <main>
-<header><h1><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path stroke="#c7ef91" stroke-width="2.6" stroke-linecap="round" d="M2 4h16M2 10h11M2 16h6"/><path stroke="#fd8354" stroke-linecap="round" stroke-width="2.6" d="M15 16h3"/></svg>Sift</h1><span id="state" role="status">Connecting…</span></header>
 <article>
-<section>
-<div>Context used <strong id="context">—</strong></div>
-<div class="bar"><i id="bar"></i></div>
-<small id="count"></small>
-<div class="stats"><span><small>Cache reuse</small><b id="cache"></b></span><span><small>Retries</small><b id="retries"></b></span><span><small>Tests</small><b id="tests"></b></span></div>
-<div class="row">Task <b id="type"></b></div>
-<div class="row">Model <b id="model"></b></div>
-<div class="row">Effort <b id="effort"></b></div>
-<aside id="pick" hidden aria-live="polite">
-<small id="pickAction"></small><strong id="pickSetting"></strong>
-<small id="pickWhy"></small><small id="freshChoice"></small>
-</aside>
+<header>
+<h1><span aria-hidden="true">&gt;_</span> sift</h1>
+<span id="state" role="status">Connecting</span>
+</header>
+<div class="reading">
+<div class="gauge" role="img" aria-label="Context unavailable" id="gauge">
+<svg viewBox="0 0 100 100" fill="none" stroke-width="7" aria-hidden="true">
+<circle cx="50" cy="50" r="45" stroke="#34454d"/>
+<circle cx="50" cy="50" r="45" pathLength="100" id="arc" data-empty=""/>
+<circle cx="50" cy="50" r="45" pathLength="100" stroke="var(--bg)" stroke-width="9" stroke-dasharray=".55 1.95"/>
+</svg>
+<span id="context">—</span>
+</div>
+<div>
+<h2 id="headline">Context used</h2>
+<p id="remaining" hidden></p>
+<p id="count">Waiting for a local reading.</p>
+<p id="turn" hidden></p>
+<button type="button" id="retry" hidden>Retry connection</button>
+</div>
+</div>
+<div id="task" hidden>
+<dl id="stats">
+<div><dt>Cache reuse</dt><dd id="cache"></dd></div>
+<div><dt>Retries</dt><dd id="retries"></dd></div>
+<div><dt>Tests</dt><dd id="tests"></dd></div>
+</dl>
+<dl id="summary">
+<div class="line"><dt>Task</dt><dd id="type"></dd></div>
+<div class="line"><dt>Model</dt><dd id="model"></dd></div>
+<div class="line" id="next" hidden><dt>Next request</dt><dd id="pickSetting"></dd></div>
+</dl>
 <p id="advice" hidden></p>
-</section>
-<details open><summary>Task details</summary>
-<div>Fresh input <b id="fresh"></b></div>
-<div>Output tokens <b id="output"></b></div>
-<div>Tool calls <b id="tools"></b></div>
-<div>Repeated reads <b id="rereads"></b></div>
-<div>Verification <b id="progress"></b></div>
+<details>
+<summary><span class="disclosure">Task details</span><span id="stamp"></span></summary>
+<div class="more">
+<dl class="line"><dt>Fresh input</dt><dd id="fresh"></dd></dl>
+<dl class="line"><dt>Output tokens</dt><dd id="output"></dd></dl>
+<dl class="line"><dt>Tool calls</dt><dd id="tools"></dd></dl>
+<dl class="line"><dt>Repeated reads</dt><dd id="rereads"></dd></dl>
+<dl class="line"><dt>Verification</dt><dd id="progress"></dd></dl>
+<dl class="line"><dt>Test summary</dt><dd id="testSummary"></dd></dl>
+<aside id="pick" hidden>
+<strong id="pickAction"></strong>
+<p id="pickWhy"></p>
+<p id="freshChoice" hidden></p>
+</aside>
+</div>
 </details>
+</div>
 </article>
-<footer><span id="turn"></span><span id="stamp"></span></footer>
 </main>
 <script>
-const $=id=>document.getElementById(id),set=(id,t)=>$(id).textContent=t;
-const num=n=>n==null?"—":n.toLocaleString(),pct=n=>n==null?"—":n.toFixed(1)+"%";
-const cap=t=>t?t[0].toUpperCase()+t.slice(1):"—";
-const status={context:"Plan a handoff","near-limit":"Context nearly full",loop:"Repeated failure",failed:"Check failed",setup:"Check test setup",check:"Verify changes",recheck:"Verify changes",cache:"Low cache reuse",reread:"Repeated reads"};
+"use strict";
+const $=id=>document.getElementById(id);
+function set(id,text){if($(id).textContent!==text)$(id).textContent=text}
+const num=n=>Number.isFinite(n)?n.toLocaleString():"—";
+const pct=n=>Number.isFinite(n)?n.toFixed(1)+"%":"—";
+const cap=t=>t?t[0].toUpperCase()+t.slice(1):"";
+const states={context:"Plan a handoff","near-limit":"Context nearly full",loop:"Repeated failure",failed:"Check failed",setup:"Check test setup",check:"Verify changes",recheck:"Verify changes",unverified:"Verify changes",cache:"Low cache reuse",reread:"Repeated reads"};
+function gauge(value,previous=false){
+ const usage=Number.isFinite(value)?Math.max(0,value):null;
+ const text=usage>100?"100+%":pct(usage);
+ set("context",text);
+ $("context").classList.toggle("long",text.length>5);
+ $("gauge").setAttribute("aria-label",usage===null?"Context unavailable":(previous?"Last reading, ":"")+text+" of context used");
+ $("arc").toggleAttribute("data-empty",!usage);
+ $("arc").style.strokeDashoffset=String(100-Math.min(100,usage||0));
+}
+function clear(state,title,message,last=null){
+ delete document.body.dataset.level;
+ $("retry").hidden=state!=="Offline";
+ set("state",state);set("headline",title);set("count",message);gauge(last,true);
+ set("remaining","");$("remaining").hidden=true;
+ if(!$("task").hidden){
+  for(const field of $("task").querySelectorAll("dd,strong,p,#stamp"))field.textContent="";
+  set("turn","");
+ }
+ $("task").hidden=$("turn").hidden=$("pick").hidden=true;
+}
+function offline(){
+ clear("Offline","No live reading","Get a fresh link from Sift Live or restart the panel.");
+}
+let lastTime=0;
+const expired=time=>!Number.isFinite(time)||Math.abs(Date.now()/1000-time)>25;
+function render({task:m,time}){
+ if(expired(time)||m?.reason==="offline"){offline();return}
+ lastTime=time;
+ if(m?.reason==="stale"){
+  clear("Inactive","Last context reading",m.advice||"Resume the task in Codex for a fresh reading.",m.pct);return;
+ }
+ if(!m||!Object.keys(m).length||m.reason==="missing"){
+  clear("Waiting","No task yet","Start a Codex task in this checkout.");return;
+ }
+ $("retry").hidden=true;
+ const pending=!Number.isFinite(m.pct)&&!m.level;
+ if(pending)delete document.body.dataset.level;
+ else document.body.dataset.level=Math.max(m.level||0,m.pct>=90?2:m.pct>=80?1:0);
+ set("state",pending?"Waiting for usage":states[m.reason]||(m.level?"Needs attention":m.active?"On track":"Idle"));
+ set("headline","Context window");gauge(m.pct);
+ const measured=Number.isFinite(m.pct)&&Number.isFinite(m.window)&&m.window>0&&Number.isFinite(m.input)&&m.input>=0;
+ $("remaining").hidden=!measured;
+ set("remaining",!measured?"":m.input>m.window?"Over limit":num(m.window-m.input)+" left");
+ set("count",measured?num(m.input)+" / "+num(m.window)+"\u00a0tokens":"Awaiting token counts.");
+ $("turn").hidden=!m.turn;
+ set("turn",m.turn?"Turn "+num(m.turn)+" · "+num(m.calls)+(m.calls===1?"\u00a0request":"\u00a0requests"):"");
+ set("cache",pct(m.cache));
+ for(const id of ["tools","retries","rereads","fresh","output"])set(id,num(m[id]));
+ const tests=(m.tests||"Unknown").split(" · ")[0];
+ const check={"Check passed":"passed","Check failed":"failed","Recheck after edits":"recheck"}[m.progress];
+ $("tests").dataset.check=check||"";
+ set("tests",check==="recheck"?"Recheck":check==="failed"?"Failed":tests==="Unknown"?"—":tests.replace(" passed",""));
+ set("progress",m.progress||"—");set("testSummary",m.tests||"—");
+ set("type",m.task?cap(m.task)+(m.task_source==="manual"?" · Manual":" · Auto"+(m.task_confidence?" · "+m.task_confidence:"")):"Unclassified");
+ set("model",[m.model,cap(m.effort)].filter(Boolean).join(" · ")||"—");
+ const r=m.recommendation;
+ $("next").hidden=!r?.setting;
+ set("pickSetting",r?.setting||"");
+ $("pick").hidden=!(r?.why||r?.fresh_start);
+ set("pickAction",["Next request",m.complexity&&m.task?cap(m.complexity):"",r?.action].filter(Boolean).join(" · "));
+ set("pickWhy",r?.why||"");
+ $("freshChoice").hidden=!r?.fresh_start;
+ set("freshChoice",r?.fresh_start?"New chat · "+r.fresh_start:"");
+ $("advice").hidden=!m.advice||m.reason==="ok"||m.reason==="idle";set("advice",m.advice||"");
+ set("stamp","Updated "+new Date(time*1000).toLocaleTimeString([],{hourCycle:"h23"}));
+ $("task").hidden=false;
+}
+// Live connection
 let running=false;
 async function update(){
+ if(document.hidden)return;
+ if(lastTime&&expired(lastTime)){lastTime=0;offline()}
  if(running)return;
  running=true;
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
  try{
-  const response=await fetch("metrics",{cache:"no-store"});
+  const response=await fetch("metrics",{cache:"no-store",credentials:"omit",redirect:"error",signal:controller.signal});
   if(!response.ok)throw Error();
-  const {task:m,time}=await response.json();
-  if(!time||Math.abs(Date.now()/1000-time)>25)throw Error();
-  document.body.dataset.level=m.level||0;
-  set("state",status[m.reason]||(m.active?"Working":m.turn?"Idle":"Waiting for Codex"));
-  set("context",pct(m.pct));$("bar").style.width=Math.min(100,Math.max(0,m.pct||0))+"%";
-  set("count",m.window?num(m.input)+" of "+num(m.window)+" tokens":"No context reading");
-  set("cache",pct(m.cache));
-  for(const id of ["tools","retries","rereads","fresh","output"])set(id,num(m[id]));
-  set("tests",(m.tests||"—").split(" · ")[0].replace(" passed",""));
-  set("type",m.task?cap(m.task)+(m.task_source==="manual"?" · Manual":" · Auto · "+m.task_confidence):"Unclassified");
-  set("model",m.model||"—");set("effort",cap(m.effort));set("progress",m.progress||"—");
-  const r=m.recommendation;
-  $("pick").hidden=!r;
-  if(r){
-    set("pickAction",["Next request",m.task&&m.complexity?cap(m.complexity):"",r.action].filter(Boolean).join(" · "));
-    set("pickSetting",r.setting||"");
-    set("pickWhy",r.why);
-    set("freshChoice",r.fresh_start?"New chat · "+r.fresh_start:"");
-  }
-  set("advice",m.advice||"");$("advice").hidden=!m.advice||m.reason==="ok";
-  set("turn",m.turn?"Turn "+num(m.turn)+" · "+num(m.calls)+" requests":"");
-  set("stamp","Updated "+new Date(time*1000).toLocaleTimeString());
- }catch(e){
-  $("pick").hidden=true;
-  document.body.dataset.level="1";set("state","Offline · last reading");set("advice","Open Sift Live and copy a fresh panel link from the menu bar.");$("advice").hidden=false;
- }finally{running=false}
+  render(await response.json());
+ }catch(e){offline()}
+ finally{clearTimeout(timeout);running=false}
 }
+$("retry").addEventListener("click",async()=>{
+ if(running)return;
+ set("state","Reconnecting");
+ await update();
+});
 update();setInterval(update,2000);document.addEventListener("visibilitychange",update);
 </script>
+</body>
 </html>

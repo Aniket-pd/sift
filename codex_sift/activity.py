@@ -248,11 +248,25 @@ def test_invocation(parts):
     return False
 
 
+def context_percent(used, window):
+    """Keep the displayed tenth on the correct side of each alert boundary."""
+    if not used or not window:
+        return None
+    value = round(ratio(used, window), 1)
+    if value in (80, 90, 100) and 100 * used < int(value) * window:
+        return value - 0.1
+    if value == 100 and used > window:
+        # Preserve over-limit status, even for a one-token excess.
+        return ratio(used, window)
+    return value
+
+
 class Activity:
     def __init__(self, label_lookup=None):
         self.label_lookup = label_lookup
         self.phase = "unfinished"
         self.window = 0
+        self.sample_window = 0
         self.records = []
         self.responses = set()
         self.recent = deque(maxlen=10)
@@ -280,6 +294,7 @@ class Activity:
                 prior = result["task"]
         self.detector = TaskDetector(prior)
         self.turn = turn
+        self.window_declared = False
         self.context_model = self.context_effort = None
         self.models, self.efforts = set(), set()
         self.edited = False
@@ -314,6 +329,17 @@ class Activity:
         if effort:
             self.efforts.add(effort)
         incoming, cached, output = value
+        if (
+            not self.calls
+            and model
+            and self.cache_model
+            and model != self.cache_model
+            and not self.window_declared
+        ):
+            # A different model can have a different context limit. Don't
+            # silently borrow the previous model's denominator.
+            self.window = 0
+        self.sample_window = self.window
         self.calls += 1
         self.totals.update(fresh=incoming - cached, cached=cached, output=output)
         if model != self.cache_model:
@@ -441,6 +467,7 @@ class Activity:
             self.context_effort = effort_name(p) or self.context_effort
             if type(p.get("model_context_window")) is int:
                 self.window = p["model_context_window"]
+                self.window_declared = True
         elif kind == "token_usage_record":
             if self.begins_turn(record):
                 self.reset(p["turn_id"])
@@ -466,6 +493,7 @@ class Activity:
                 info = p.get("info") or {}
                 if type(info.get("model_context_window")) is int:
                     self.window = info["model_context_window"]
+                    self.window_declared = True
                 if self.modern:
                     return
                 total = counters(info.get("total_token_usage"))
@@ -524,14 +552,20 @@ class Activity:
                         )
 
     def metrics(self):
-        usage = self.records[-1][0] if self.records else 0
-        recent = (
-            ()
-            if not self.calls
-            and self.context_model
-            and self.context_model != self.cache_model
-            else self.recent
+        model_changed = (
+            self.context_model is not None and self.context_model != self.cache_model
         )
+        # The first events of a turn can announce a new model or window
+        # before the request's own token counters arrive. Retain the series
+        # but never divide a previous request by the new window.
+        waiting = not self.calls and (
+            model_changed or self.window != self.sample_window
+        )
+        window = (
+            0 if waiting and model_changed and not self.window_declared else self.window
+        )
+        usage = self.records[-1][0] if self.records and not waiting else 0
+        recent = () if not self.calls and model_changed else self.recent
         cache = ratio(sum(x[1] for x in recent), sum(x[0] for x in recent))
         repeat = max(self.reads.values(), default=0)
         return {
@@ -543,10 +577,8 @@ class Activity:
             "turn": self.turns,
             "calls": self.calls,
             "input": usage,
-            "window": self.window,
-            "pct": round(ratio(usage, self.window), 1)
-            if self.window and usage
-            else None,
+            "window": window,
+            "pct": context_percent(usage, window),
             "cache": round(cache, 1) if recent else None,
             "samples": len(recent),
             "fresh": self.totals["fresh"],

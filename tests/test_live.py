@@ -1,14 +1,26 @@
+import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from codex_sift.activity import Activity
 from codex_sift.activity import test_command as is_check
 from codex_sift.activity import test_summary as summary
-from codex_sift.live import Alerts, Monitor, advice, public_data, publish
+from codex_sift.live import (
+    Alerts,
+    Monitor,
+    advice,
+    follow,
+    public_data,
+    publish,
+    terminal,
+    watch_view,
+)
 from codex_sift.store import Store
 from tests.test_context import legacy, tokens
 
@@ -74,6 +86,65 @@ class TaskTests(unittest.TestCase):
         self.a.accept(legacy(None, tokens(1100, 700, 60)))
         m = self.a.metrics()
         self.assertEqual((m["input"], m["fresh"], m["output"]), (200, 400, 60))
+
+    def test_alerts_do_not_round_up_across_a_context_boundary(self):
+        for used, displayed, reason in (
+            (7999, 79.9, "ok"),
+            (8000, 80.0, "context"),
+            (8999, 89.9, "context"),
+            (9000, 90.0, "near-limit"),
+            (9999, 99.9, "near-limit"),
+            (10000, 100.0, "near-limit"),
+            (10001, 100.01, "near-limit"),
+        ):
+            with self.subTest(used=used):
+                activity = Activity()
+                activity.accept(
+                    event("task_started", turn_id="t", model_context_window=10000)
+                )
+                activity.accept(usage(n=used))
+                metrics = activity.metrics()
+                self.assertEqual(metrics["pct"], displayed)
+                self.assertEqual(advice(metrics)[0], reason)
+
+    def test_new_window_does_not_reinterpret_previous_input(self):
+        self.a.accept(usage("first", 690))
+        self.a.accept(event("task_started", turn_id="second", model_context_window=500))
+        pending = self.a.metrics()
+        self.assertEqual((pending["calls"], pending["window"]), (0, 500))
+        self.assertEqual((pending["input"], pending["pct"]), (0, None))
+        self.assertEqual(advice(pending)[1], 0)
+        self.assertEqual(self.a.records[-1][0], 690)
+        self.a.accept(usage("second", 125, 50))
+        self.assertEqual(self.a.metrics()["pct"], 25)
+
+    def test_changed_model_waits_for_its_own_window(self):
+        self.a.accept(event("task_started", turn_id="t", model="alpha"))
+        self.a.accept(usage("first", 600))
+        self.a.accept(event("task_started", turn_id="same", model="alpha"))
+        self.assertEqual(self.a.metrics()["pct"], 60)
+        self.a.accept(event("task_started", turn_id="next", model="beta"))
+        pending = self.a.metrics()
+        self.assertIsNone(pending["pct"])
+        self.assertEqual(pending["window"], 0)
+        self.assertIsNone(pending["cache"])
+        self.a.accept(usage("second", 1500))
+        self.assertEqual(self.a.metrics()["input"], 1500)
+        self.assertIsNone(self.a.metrics()["pct"])
+        self.a.accept(event("token_count", info={"model_context_window": 3000}))
+        self.assertEqual(self.a.metrics()["pct"], 50)
+
+    def test_new_window_preceding_model_name_is_preserved(self):
+        self.a.accept(event("task_started", turn_id="t", model="alpha"))
+        self.a.accept(usage("first", 900))
+        self.a.accept(
+            event("task_started", turn_id="second", model_context_window=2000)
+        )
+        self.a.accept(
+            {"type": "turn_context", "payload": {"turn_id": "second", "model": "beta"}}
+        )
+        self.a.accept(usage("second", 1000))
+        self.assertEqual(self.a.metrics()["pct"], 50)
 
     def test_suggestion_clears_when_work_changes(self):
         self.a.accept(command("compile", 1))
@@ -204,7 +275,210 @@ class TaskTests(unittest.TestCase):
         self.assertEqual(advice(dict(normal, tools=40, calls=13))[0], "check")
 
 
+class WatchViewTests(unittest.TestCase):
+    def setUp(self):
+        task = Activity()
+        task.accept(event("task_started", turn_id="a", model_context_window=1000))
+        task.accept(usage())
+        self.m = Alerts().update(task.metrics(), 0)
+
+    def test_narrow_and_wide_meter_and_warning(self):
+        for columns, meter in [(40, "#########."), (80, "#" * 18 + "..")]:
+            view = watch_view(self.m, columns)
+            self.assertTrue(view.startswith(">_ sift   working"))
+            self.assertIn(f"context [{meter}] 90.0%", view)
+            self.assertIn("100 tokens left", view)
+            self.assertIn("cache 66.7%", view)
+            self.assertIn("retries 0", view)
+            self.assertIn("! Context reached 90%.", view)
+            self.assertLess(max(map(len, view.splitlines())), columns)
+            self.assertEqual(
+                re.sub(r"\033\[\d+m", "", watch_view(self.m, columns, True)), view
+            )
+
+    def test_unknown_stale_failed_and_over_limit(self):
+        self.assertIn("Waiting for a local Codex session", watch_view(None, 40))
+        pending = watch_view(dict(self.m, pct=None, window=0, cache=None), 40)
+        self.assertIn("tokens left unknown", pending)
+        self.assertIn("cache --", pending)
+        stale = Alerts().update(
+            dict(self.m, stale=True, recommendation={"action": "switch"}), 0
+        )
+        view = watch_view(stale, 40)
+        self.assertIn("last known", view)
+        self.assertIn("100 tokens left", view)
+        self.assertNotIn("switch", view)
+        self.assertNotIn("! ", view)
+        failed = Alerts().update(
+            dict(self.m, progress="Check failed", input=1120, pct=112), 0
+        )
+        view = watch_view(failed, 40)
+        self.assertIn("[##########] 112.0%", view)
+        self.assertIn("120 tokens over limit", view)
+        self.assertIn("tests Check failed", view)
+        self.assertIn("! The last test command failed.", view)
+        almost = watch_view(dict(self.m, input=9999, window=10000, pct=100), 40)
+        self.assertIn("[#########.] <100%", almost)
+        self.assertIn("1 token left", almost)
+
+    def test_wrap_and_strip_terminal_controls_from_data(self):
+        m = dict(
+            self.m,
+            model="x" * 80,
+            tests="ok\n\033[2J",
+            advice="\r\a\x9b",
+            recommendation={"why": "\033]0;title\a"},
+        )
+        view = watch_view(m, 40)
+        self.assertLess(max(map(len, view.splitlines())), 40)
+        self.assertTrue(all(c.isprintable() or c == "\n" for c in view))
+
+    def capture(self, frames, tty=True, once=False, as_json=False, sizes=(80,), **env):
+        out = io.StringIO()
+        args = SimpleNamespace(session="abcdef", once=once, json=as_json)
+        with (
+            patch("codex_sift.live.Monitor") as monitor,
+            patch("codex_sift.live.publish"),
+            patch("codex_sift.live.sys.stdout", out),
+            patch.object(out, "isatty", return_value=tty),
+            patch.dict(os.environ, {"TERM": "xterm", **env}, clear=True),
+            patch(
+                "codex_sift.live.shutil.get_terminal_size",
+                side_effect=[os.terminal_size((w, 24)) for w in sizes],
+            ),
+            patch(
+                "codex_sift.live.time.sleep",
+                side_effect=[None] * (len(frames) - 1) + [StopIteration],
+            ),
+        ):
+            monitor.return_value.poll.side_effect = frames
+            store = SimpleNamespace(root=Path("/example"))
+            if once:
+                self.assertEqual(follow(store, args), 0)
+            else:
+                with self.assertRaises(StopIteration):
+                    follow(store, args)
+        return out.getvalue()
+
+    def test_plain_redirect_and_json_unchanged(self):
+        plain = (
+            "Sift · Working · turn 1 · 1 requests\n"
+            "unknown · unknown effort · Unclassified\n"
+            "Context 90.0%   Cache 66.7%   Fresh 300   Output 5\n"
+            "Tools 0   Repeat reads 0   Retries 0   Tests Unknown\n"
+            "No check seen · Context reached 90%. Save a short handoff before the next major change.\n"
+        )
+        self.assertEqual(self.capture([self.m], tty=False), plain)
+        self.assertEqual(self.capture([self.m], once=True), plain)
+        self.assertEqual(
+            self.capture([self.m], as_json=True), json.dumps(self.m) + "\n"
+        )
+
+    def test_interactive_redraw_color_and_resize(self):
+        first = watch_view(None, 80, True)
+        result = self.capture([None, self.m], sizes=(80, 80))
+        self.assertTrue(result.startswith(first + "\n\033[2A\r\033[J"))
+        self.assertIn("\033[31m", result)
+        self.assertNotIn("\033[2J", result)
+        self.assertTrue(result.endswith("\a"))
+        for env in ({"NO_COLOR": ""}, {"TERM": "dumb"}, {"TERM": ""}):
+            self.assertEqual(self.capture([None], **env), watch_view(None, 80) + "\n")
+        resized = self.capture([self.m, self.m], sizes=(80, 40), NO_COLOR="1")
+        self.assertIn("[#########.]", resized)
+        self.assertNotIn("\033", resized)
+        self.assertEqual(resized.count("\a"), 1)
+
+
 class MonitorTests(unittest.TestCase):
+    def test_stale_turn_keeps_last_reading_and_recovers_on_append(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "rollout.jsonl"
+            mon = Monitor(Path(d))
+            start = event("task_started", turn_id="one", model_context_window=1000)
+            path.write_text(json.dumps(start) + "\n" + json.dumps(usage()) + "\n")
+            modified = 1_700_000_000
+            os.utime(path, (modified, modified))
+            with (
+                patch("codex_sift.live.locate", return_value=path),
+                patch("codex_sift.live.time.time") as now,
+                patch.object(mon.advisor, "advise", return_value={"action": "Keep"}),
+            ):
+                now.return_value = modified + 1799
+                fresh = mon.poll()
+                self.assertTrue(fresh["active"])
+                self.assertFalse(fresh["stale"])
+                self.assertEqual(fresh["reason"], "near-limit")
+                now.return_value += 1
+                stale = mon.poll()
+                self.assertTrue(stale["stale"])
+                self.assertEqual(stale["source_age_seconds"], 1800)
+                self.assertEqual(stale["phase"], "unfinished")
+                self.assertFalse(stale["active"])
+                self.assertTrue(mon.activity.running)
+                self.assertEqual((stale["input"], stale["pct"]), (900, 90))
+                self.assertEqual((stale["reason"], stale["level"]), ("stale", 0))
+                self.assertFalse(stale["notify"])
+                self.assertIsNone(stale["recommendation"])
+                self.assertIn("Last known", terminal(stale))
+                view = public_data(mon, stale)["task"]
+                self.assertTrue(view["stale"])
+                self.assertNotIn("source_age_seconds", view)
+                with path.open("a") as out:
+                    out.write(json.dumps(usage("two", 200, 100)) + "\n")
+                os.utime(path, (now.return_value, now.return_value))
+                resumed = mon.poll()
+                self.assertFalse(resumed["stale"])
+                self.assertTrue(resumed["active"])
+                self.assertEqual(resumed["pct"], 20)
+                self.assertEqual(resumed["calls"], 2)
+                self.assertIsNotNone(resumed["recommendation"])
+
+    def test_terminal_phases_and_future_clock_are_not_stale(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "rollout.jsonl"
+            for end in ("task_complete", "turn_aborted"):
+                with self.subTest(end=end):
+                    mon = Monitor(Path(d))
+                    records = [event("task_started"), usage(), event(end)]
+                    path.write_text("".join(json.dumps(row) + "\n" for row in records))
+                    with (
+                        patch("codex_sift.live.locate", return_value=path),
+                        patch("codex_sift.live.time.time") as now,
+                        patch.object(mon.advisor, "advise", return_value=None),
+                    ):
+                        now.return_value = path.stat().st_mtime - 30
+                        self.assertEqual(mon.poll()["source_age_seconds"], 0)
+                        now.return_value += 86400
+                        m = mon.poll()
+                        self.assertFalse(m["stale"])
+                        self.assertFalse(m["active"])
+
+    def test_age_alone_does_not_trigger_extra_writes_between_heartbeats(self):
+        args = SimpleNamespace(session="abcdef", once=False, json=True)
+        store = SimpleNamespace(root=Path("/example"))
+        with (
+            patch("codex_sift.live.Monitor") as monitor,
+            patch("codex_sift.live.time.monotonic", side_effect=[0, 2, 10, 10]),
+            patch(
+                "codex_sift.live.time.sleep", side_effect=[None, None, StopIteration]
+            ),
+            patch("codex_sift.live.publish") as write,
+            patch("builtins.print") as emit,
+        ):
+            monitor.return_value.poll.side_effect = [
+                {"source_age_seconds": age, "stale": False} for age in (0, 2, 10)
+            ]
+            with self.assertRaises(StopIteration):
+                follow(store, args)
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(
+                [
+                    json.loads(c.args[0])["source_age_seconds"]
+                    for c in emit.call_args_list
+                ],
+                [0, 10],
+            )
+
     def test_same_inode_rewrite_and_growth(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "rollout.jsonl"

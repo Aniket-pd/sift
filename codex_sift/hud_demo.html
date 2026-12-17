@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>Sift · Interactive HUD preview</title>
+<style>
+/* PANEL_CSS */
+body{min-height:100vh;background:#080c10}
+main{max-width:980px;padding:0 24px 30px}
+.top,.scale,.dock,.bar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.top{padding:24px 0 20px;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+.top strong{color:var(--mint);font-size:16px}
+.top span,.intro,.dock{color:var(--muted)}
+.top small{font-size:11px;text-transform:uppercase;letter-spacing:.09em}
+.workspace{display:grid;grid-template-columns:minmax(276px,1fr) minmax(380px,426px);gap:clamp(36px,7vw,90px);align-items:start;padding:clamp(42px,9vh,96px) 0 24px}
+.controls{min-width:0}
+.controls h2{font-size:clamp(26px,3vw,32px);line-height:1.2;font-weight:700;letter-spacing:-.05em;text-transform:none;color:var(--text)}
+.intro{margin:12px 0 24px;font-size:14px;line-height:1.6}
+.bar{border-top:1px solid var(--edge);padding:16px 0 4px}
+.bar label,legend{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+output{color:var(--tone);font-size:21px;font-weight:bold}
+input[type="range"]{width:100%;margin:0;cursor:ew-resize;accent-color:var(--tone);height:26px}
+input:focus-visible,.controls button:focus-visible,#ring:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+.scale{margin-top:6px;justify-content:flex-start;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.controls button{border:1px solid var(--edge);margin:0;color:var(--text);min-height:36px}
+.scale button{font-size:12px;padding:4px 9px;color:var(--muted);min-height:30px}
+.scale button:hover{border-color:currentColor;color:var(--text)}
+.scale button[data-usage="80"]{color:var(--amber)}
+.scale button[data-usage="90"]{color:var(--red)}
+fieldset{padding:0;border:none;margin:24px 0 0;min-width:0}
+legend{padding:0 0 10px}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.modes button{text-align:left;display:flex;align-items:center;gap:9px;padding:10px 12px}
+.modes button::before{content:"";display:block;width:7px;height:7px;border:1px solid var(--muted);flex:none}
+.modes button[aria-pressed=true]{color:var(--text);border-color:var(--tone);background:var(--chrome)}
+.modes button[aria-pressed=true]::before{background:var(--tone);border-color:var(--tone)}
+.preview{min-width:0;display:flex;flex-direction:column;gap:14px}
+article{background:var(--bg);box-shadow:0 18px 42px #0004}
+.shell{background:var(--bg);padding:20px;border:1px solid var(--edge);border-radius:8px}
+.shell p{color:var(--muted);font-size:12px;margin:20px 0 5px}
+.shell p:first-child{margin-top:0}
+.shell code{font:inherit;color:var(--text)}
+.shell code::before{content:"$ ";color:var(--mint)}
+.dock{justify-content:flex-end;font-size:12px}
+#ring{width:40px;height:40px;flex:none;border:2px solid var(--bg);border-radius:50%;padding:0;margin:0;
+ background:conic-gradient(var(--tone) var(--used),#34454d 0);display:grid;place-items:center}
+#ring span{display:grid;place-items:center;width:30px;height:30px;background:var(--bg);border-radius:50%;font-size:12px;font-weight:bold;letter-spacing:-.07em;color:var(--text)}
+#ring:hover span{background:var(--chrome)}
+#ring:active{transform:scale(.95)}
+@media(max-width:799px){
+ main{max-width:474px;padding:0 clamp(12px,4vw,24px) 18px}
+ .workspace{display:flex;flex-direction:column;align-items:stretch;gap:22px;padding-top:24px}
+ .preview{gap:8px}
+ .top{padding-block:16px}.top small{font-size:10px}.intro{font-size:13px;margin:10px 0 13px}
+ .bar{padding-top:9px}fieldset{margin-top:13px}legend{padding-bottom:6px}.modes button{padding:7px 9px}
+}
+@media(max-width:390px){.scale{gap:6px}.scale button{padding:3px 7px}}
+@media(max-width:335px){.modes button{padding:5px;gap:5px;font-size:12px}.scale button{padding:3px}}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><strong>&gt;_ sift</strong><span> / HUD preview</span></div><small>Offline · Sample data</small></div>
+<div class="workspace">
+<section class="controls" aria-label="Demo controls">
+<h2>Try the context ring</h2>
+<p class="intro">Move the slider to fill a sample context window. At 80%, Sift suggests a handoff. At 90%, the ring turns red.</p>
+<div class="bar"><label for="usage">Context used</label><output id="value" for="usage">31%</output></div>
+<input id="usage" type="range" min="0" max="100" value="31" step="1">
+<div class="scale" role="group" aria-label="Jump to a threshold">
+<span>Jump to</span>
+<button data-usage="0">0%</button><button data-usage="80">80%</button><button data-usage="90">90%</button><button data-usage="100">100%</button>
+</div>
+<fieldset><legend>Simulate a session</legend>
+<div class="modes">
+<button data-mode="ok">Running</button>
+<button data-mode="failed">Test failure</button>
+<button data-mode="stale">Inactive</button>
+<button data-mode="offline">Offline</button>
+</div>
+</fieldset>
+</section>
+<section class="preview" aria-label="Sample Sift panel">
+<div class="dock">
+<span id="ringHint">Click the ring to collapse</span>
+<button type="button" id="ring" aria-controls="hud" aria-expanded="true"><span></span></button>
+</div>
+<!-- PANEL -->
+<div class="shell" id="commands" hidden>
+<p>Try the CLI with a sample test failure</p>
+<code>codex-sift demo</code>
+<p>Run a check from your project</p>
+<code>codex-sift run -- npm test</code>
+<p>Watch the latest local Codex task</p>
+<code>codex-sift watch</code>
+</div>
+</section>
+</div>
+</main>
+<script>
+/* PANEL_RENDER */
+const sample={
+ active:true,turn:4,calls:7,window:258400,model:"Sol",effort:"high",
+ cache:98.3,fresh:14211,output:901,tools:13,rereads:0,retries:0,
+ task:"feature",task_confidence:"high",task_source:"request",complexity:"moderate",
+ tests:"29/29 passed",progress:"Check passed",
+ recommendation:{action:"Adjust effort",setting:"Sol · Medium",why:"Use moderate reasoning for implementation and checks."}
+};
+const hud=document.querySelector("article"),ring=$("ring"),usage=$("usage");
+hud.id="hud";
+function expand(open){
+ hud.hidden=!open;
+ $("commands").hidden=open;
+ ring.setAttribute("aria-expanded",String(open));
+ set("ringHint",open?"Click the ring to collapse":"Click the ring to expand");
+}
+function simulate(mode){
+ const used=Number(usage.value),missing=mode==="offline";
+ const task={...sample,pct:used,input:Math.round(sample.window*used/100),reason:mode,level:0};
+ if(mode==="failed"){
+  Object.assign(task,{level:1,tests:"28/29 passed · 1 failed",progress:"Check failed",retries:1,
+    recommendation:{action:"Keep",setting:"Sol · High",why:"Inspect the first failure before changing the model or effort."},
+    advice:"The last test command failed. Check the first failure before continuing."});
+ }else if(mode==="stale"){
+  task.advice="Showing the last known reading. No new activity for at least 30 minutes.";
+ }else if(mode==="ok"&&used>=80){
+  const urgent=used>=90;
+  task.level=urgent?2:1;task.reason=urgent?"near-limit":"context";
+  task.advice=urgent?"Context reached 90%. Save a short handoff before the next major change.":
+    "Context reached 80%. Finish related work here and prepare a handoff before changing tasks.";
+ }
+ render({task,time:Date.now()/1000});
+ if(missing)set("count","Simulated disconnect. Retry to restore the sample session.");
+ set("stamp","Sample session");
+ for(const option of document.querySelectorAll("[data-mode]")){
+  option.setAttribute("aria-pressed",String(option.dataset.mode===mode));
+ }
+ const percent=used+"%";
+ usage.setAttribute("aria-valuetext",percent+" of context used");
+ set("value",missing?"—":percent);
+ ring.style.setProperty("--used",missing?"0%":percent);
+ ring.firstElementChild.textContent=missing?"×":percent;
+ ring.setAttribute("aria-label","Toggle HUD, "+$("state").textContent+(missing?"":", "+percent+" used"));
+}
+ring.addEventListener("click",()=>expand(hud.hidden));
+document.addEventListener("keydown",event=>{
+ if(event.key==="Escape"&&!hud.hidden){expand(false);ring.focus()}
+});
+usage.addEventListener("input",()=>simulate("ok"));
+for(const button of document.querySelectorAll("[data-usage]")){
+ button.addEventListener("click",()=>{usage.value=button.dataset.usage;simulate("ok")});
+}
+for(const button of document.querySelectorAll("[data-mode]")){
+ button.addEventListener("click",()=>simulate(button.dataset.mode));
+}
+$("retry").addEventListener("click",()=>{simulate("ok");ring.focus()});
+simulate("ok");
+</script>
+</body>
+</html>

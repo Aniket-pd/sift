@@ -58,6 +58,48 @@ class FirstRunTests(unittest.TestCase):
         self.assertIn(b"run --", result.stdout)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_offline_hud_uses_the_panel_without_a_connection_or_project_state(self):
+        target = self.root / "Sift demo.html"
+        result = self.call("demo", "--hud", target.name, data=b"private input")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(self.root.iterdir()), [target])
+        page = target.read_text(encoding="utf-8")
+        for token in (
+            'id="ring"',
+            'id="usage"',
+            'id="gauge"',
+            'data-mode="offline"',
+            'data-usage="90"',
+            "function render(",
+            "connect-src 'none'",
+            "Sample data",
+        ):
+            self.assertIn(token, page)
+        for token in (
+            "fetch(",
+            "setInterval(",
+            "private input",
+            str(self.root),
+            "PANEL_CSS",
+            "PANEL_RENDER",
+            "<!-- PANEL -->",
+        ):
+            self.assertNotIn(token, page)
+
+    def test_offline_hud_never_replaces_an_existing_file(self):
+        original = self.root / "notes.html"
+        original.write_text("keep")
+        link = self.root / "link.html"
+        link.symlink_to(original)
+        for target in (original, link, self.root / "notes.txt"):
+            with self.subTest(target=target):
+                result = self.call("demo", "--hud", target.name)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn(b"Traceback", result.stderr)
+                self.assertEqual(original.read_text(), "keep")
+                self.assertTrue(link.is_symlink())
+                self.assertFalse((self.root / "notes.txt").exists())
+
     def test_filter_receipt_restores_original_bytes(self):
         data = b"PASS repeated test\n" * 250 + b"Error: one remaining issue\n"
         result = self.call("filter", "--json", data=data)

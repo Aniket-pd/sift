@@ -79,3 +79,42 @@ class PanelTests(unittest.TestCase):
         )
         panel.update(None)
         self.assertEqual(read(), {})
+
+    def test_inactive_hud_keeps_the_reading_private(self):
+        self.panel.update(
+            {
+                "pct": 48.7,
+                "reason": "stale",
+                "active": False,
+                "project": "private-project",
+                "thread": "private-thread",
+                "draft": "private-draft",
+                "recommendation": {"action": "Keep", "debug": "private-detail"},
+            }
+        )
+        route = self.panel.base
+        _, headers, page = self.request(route)
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
+        self.assertNotIn(route.encode(), page)
+        for private in (
+            b"private-project",
+            b"private-thread",
+            b"private-draft",
+            b"private-detail",
+        ):
+            self.assertNotIn(private, page)
+        self.assertIn(b'role="status"', page)
+        self.assertIn(b"<summary>", page)
+        self.assertIn(b'aria-label="Context unavailable"', page)
+        self.assertIn(b"Retry connection", page)
+        _, _, payload = self.request(route + "metrics")
+        self.assertEqual(
+            json.loads(payload)["task"],
+            {
+                "pct": 48.7,
+                "reason": "stale",
+                "active": False,
+                "recommendation": {"action": "Keep"},
+            },
+        )
