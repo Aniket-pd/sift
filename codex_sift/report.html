@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' file:; base-uri 'none'; form-action 'none'">
+<title>Sift — Local context report</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#202621;--muted:#5a6660;--line:#dce1da;--paper:#f5f6f1;--mint:#c7ef91;--forest:#185942;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace;--orange:#fd8354}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1150px;padding:0 36px 40px;margin:auto}
+header,.row,.brand,.actions,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}
+header{padding:26px 0;border-bottom:1px solid #d6dcd2}
+.brand{gap:11px;font-size:22px;font-weight:700;letter-spacing:-.8px}
+.logo{width:36px;height:36px;border-radius:10px;background:var(--ink);padding:6px}
+header span,.tiny,footer,.desc{font-size:13px;color:var(--muted)}
+header span{border-left:1px solid #bec8bc;padding-left:15px;margin-left:3px;font-weight:500;letter-spacing:0}
+.tiny{font:12px var(--mono)}
+h1{font-size:clamp(31px,4vw,43px);letter-spacing:-1.65px;line-height:1.12;margin:32px 0 8px;font-weight:600}
+p,h2{margin:0}h2{font-size:19px;letter-spacing:-.45px;font-weight:600}
+.lead{color:var(--muted);margin:0 0 24px}
+.hero{background:#162f28;color:#f8fff7;border-radius:20px;padding:26px 30px 19px;overflow:hidden}
+.hero .row{align-items:flex-start}
+.eyebrow{font:12px var(--mono);text-transform:uppercase;letter-spacing:1.3px;font-weight:500}
+.hero .eyebrow{color:#b6d2c6}
+.num{font-size:clamp(38px,5vw,56px);letter-spacing:-2px;line-height:1.1;font-weight:550;margin-top:7px}
+.side{text-align:right}
+.hero .desc{color:#c1d5cb}
+.hero .num em{font:400 14px var(--mono);color:#bfd6c9;letter-spacing:0;margin-left:8px}
+.side strong{display:block;color:var(--mint);font-size:36px;letter-spacing:-1px}
+#chart{display:block;width:100%;height:166px;outline-offset:3px;touch-action:pan-y}
+#chart:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var(--orange)}
+#legend{padding-top:9px;border-top:1px solid #39544b;display:flex;gap:18px;flex-wrap:wrap;font:12px var(--mono);color:#def0e5}
+.dot:before{display:inline-block;content:"";width:9px;height:9px;border-radius:2px;background:var(--mint);margin-right:6px}
+.fresh:before{background:var(--orange)}
+#call{margin-right:auto}
+#peak{background:none;color:var(--mint);border:0;font:inherit;padding:0;text-decoration:underline;text-underline-offset:3px}
+.totals{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid #39544b;margin-top:17px;padding-top:15px}
+.totals div+div{border-left:1px solid #39544b;padding-left:24px}
+.totals strong{display:block;font:500 20px/1.3 var(--mono);margin:2px 0 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
+article{background:white;border:1px solid var(--line);border-radius:18px;padding:23px 25px;min-width:0}
+.big{display:flex;gap:10px;align-items:baseline;margin:13px 0 8px;font-weight:550;font-size:34px;letter-spacing:-1px}
+.big small{font:14px var(--mono);letter-spacing:0;color:var(--forest)}
+.track{border-radius:4px;background:#d4efb7;height:12px;overflow:hidden}
+.track div{height:100%;background:var(--forest)}
+.split{font:12px/1.5 var(--mono);margin:8px 0 12px;display:flex;justify-content:space-between;gap:8px}
+.line{border-top:1px solid var(--line);margin-top:16px;padding-top:13px}
+#note{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.55 var(--mono);background:#f4f6f2;border-radius:8px;padding:14px;margin:13px 0;max-height:240px;overflow:auto}
+button{appearance:none;border:1px solid var(--line);background:#fff;color:var(--ink);font-size:13px;font-weight:550;border-radius:9px;padding:11px 14px;cursor:pointer}
+button.primary{background:var(--forest);color:white;border-color:var(--forest)}
+button:hover{box-shadow:inset 0 0 0 50px #84928826}
+.actions{justify-content:start;flex-wrap:wrap;gap:8px;margin-top:16px}
+summary{cursor:pointer;font-size:14px;font-weight:550}
+details{margin-top:14px}
+pre{font:12px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+#feedback{font-size:13px;color:var(--forest);margin-top:8px}
+#manual{width:100%;min-height:120px;resize:vertical}
+.hint{background:#e5eddc;border-radius:12px;padding:16px 20px;color:#274134;font-size:14px;display:flex;gap:12px}
+.hint strong{white-space:nowrap}
+footer{margin-top:24px;border-top:1px solid var(--line);padding-top:14px;align-items:flex-start}
+footer button{padding:6px 0;background:none;border:0;color:var(--forest);text-decoration:underline}
+[hidden]{display:none!important}
+@media(max-width:710px){main{padding:0 15px 25px}.grid{grid-template-columns:1fr}header{padding:18px 0}header span{display:none}.hero,article{padding:19px 17px;border-radius:15px}.hero .eyebrow{font-size:10px;letter-spacing:.5px}.side strong{font-size:26px}.side{max-width:120px}#legend{gap:10px;font-size:11px}#call{width:100%}.hero .num em{display:block;margin:3px 0}.totals div+div{padding-left:9px}.totals strong{font-size:clamp(12px,3.4vw,17px)}.totals .desc{font-size:11px}.tiny{font-size:10px}.hint,footer{display:block}.hint strong{display:block;margin-bottom:5px}.hero .num{font-size:35px}h1{margin-top:21px}#chart{height:135px}}
+#live{background:white;border:1px solid var(--line);border-radius:17px;padding:18px 24px;margin:18px 0 22px}
+#live .row{flex-wrap:wrap;gap:6px}
+#signal{font-weight:600;display:flex;align-items:center;gap:9px}
+#signal:before{content:'';border-radius:50%;width:9px;height:9px;background:#9da69f}
+#live[data-level="0"] #signal:before{background:#20845c;box-shadow:0 0 0 4px #e2f7ed}
+#live[data-level="1"] #signal:before{background:#e78a2c;box-shadow:0 0 0 4px #ffefdb}
+#live[data-level="2"] #signal:before{background:#c74425;box-shadow:0 0 0 4px #ffe6dd}
+#meters{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;margin:17px 0 12px}
+#meters span{font-size:12px;color:var(--muted)}
+#meters b{display:block;font-size:20px;font-weight:600;letter-spacing:-.4px;color:var(--ink)}
+#taskInfo{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;margin-top:11px}
+#taskName{font-weight:600;color:var(--forest)}
+#taskReason{color:var(--muted);font-size:13px}
+#historyGrid .guess{color:var(--forest);font-weight:550}
+#historyGrid .guess small{color:var(--muted);font-size:12px;font-weight:400}
+#checks{font-size:14px;margin:0 0 12px}
+#tip{font-size:14px;padding-top:12px;border-top:1px solid var(--line);color:var(--forest)}
+#live[data-level="1"] #tip,#live[data-level="2"] #tip{color:#99401c;font-weight:500}
+@media(max-width:810px){#meters{grid-template-columns:repeat(4,1fr)}#live{padding:16px}#meters b{font-size:16px}}
+@media(max-width:440px){#meters{grid-template-columns:repeat(3,1fr)}}
+#history{margin:18px 0;scroll-margin:20px}
+#history .row{flex-wrap:wrap;gap:10px}
+#history .actions{margin:0;gap:5px}
+#history button,#history select{padding:7px 11px;font-weight:500;font-size:13px}
+#history button[aria-pressed=true]{background:var(--forest);color:white}
+#history select{max-width:100%;border:1px solid var(--line);border-radius:7px;background:white;color:var(--ink);font:inherit}
+#history .desc{margin-top:10px}
+#historyJump{color:var(--forest);font-size:14px;white-space:nowrap;text-underline-offset:3px}
+#historyGrid{margin:17px 0 6px;overflow:auto;max-height:365px;scrollbar-color:#bbc9be white}
+table{border-collapse:separate;border-spacing:0;font-size:13px;text-align:right;white-space:nowrap;width:100%}
+td,th{padding:9px 13px;border-bottom:1px solid #e9ece5}
+th{position:sticky;top:0;background:#eef3e9;font-weight:550;color:#45564c;text-align:right;z-index:1}
+td:first-child,th:first-child{text-align:left}
+td:first-child{font-weight:550}
+tbody tr:hover{background:#f6faf1}
+#historyGrid button{color:var(--forest);font:12px var(--mono);padding:3px 7px}
+#historyGrid .trace{font:inherit;text-align:left;text-decoration:underline;text-underline-offset:3px;border:0;padding:2px 0;background:none}
+#historyGrid td:first-child{position:sticky;left:0;background:white}
+#historyGrid th:first-child{left:0;z-index:2}
+#turnHelp{background:#f5f7f2;padding:12px 15px;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px}
+@media(max-width:600px){#history .actions{width:100%}#history .actions button{flex:1}td,th{padding:9px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path stroke="#c7ef91" stroke-width="3" d="M2 5h20M2 12h13M2 19h7"/><path stroke="#fd8354" stroke-width="3" d="M17 19h5"/></svg>Sift<span>Local Codex companion</span></div>
+<div class="tiny" id="date"></div>
+</header>
+<div class="row" style="flex-wrap:wrap;align-items:baseline"><h1>Context report</h1><a id="historyJump" href="#history" hidden>Model history ↓</a></div>
+<section id="live" aria-label="Task monitor">
+<div class="row"><span id="signal">Task monitor</span><span id="stamp" class="tiny"></span></div>
+<p id="setting" class="desc" hidden></p>
+<p id="recommend" class="desc" hidden></p>
+<div id="taskInfo" hidden><span id="taskName"></span><span id="taskReason"></span></div>
+<div id="meters" hidden>
+<span>Context<b id="ctx"></b></span><span>Cache reuse<b id="hit"></b></span>
+<span>Fresh input<b id="newTokens"></b></span><span>Output<b id="generated"></b></span>
+<span>Tool calls<b id="tools"></b></span><span>Repeat reads<b id="reads"></b></span><span>Retries<b id="retry"></b></span>
+</div>
+<p id="checks" hidden></p>
+<p id="tip" role="status">Open Sift Live or run codex-sift watch in this project to start monitoring.</p>
+</section>
+<p class="lead"  id="lead"></p>
+<section id="hero" class="hero">
+<div class="row">
+<div><div class="eyebrow">Latest request input</div><div class="num"><span id="input"></span><em>tokens</em></div>
+<p class="desc" id="scale"></p></div>
+<div class="side"><div class="eyebrow">Cache reuse</div><strong id="reuse"></strong><p class="desc" id="sample"></p></div>
+</div>
+<svg viewBox="0 0 1000 166" preserveAspectRatio="none" id="chart" tabindex="0" role="slider" aria-label="Input history by request. Use left and right arrows."></svg>
+<div id="legend"><span id="call"></span><span id="cached" class="dot"></span><span id="fresh" class="dot fresh"></span><button id="peak">Peak fresh input</button></div>
+<div class="totals">
+<div><span class="desc">Cached input</span><strong id="totalcached"></strong></div>
+<div><span class="desc">Fresh input</span><strong id="totalfresh"></strong></div>
+<div><span class="desc">Output</span><strong id="totalout"></strong></div>
+</div>
+</section>
+<article id="history" hidden>
+<div class="row">
+<h2>Model history</h2>
+<div class="actions" role="group" aria-label="History view">
+<button data-view="models" aria-pressed="true">Models</button><button data-view="changes" aria-pressed="false">Switches</button><button data-view="turns" aria-pressed="false">Turns</button>
+</div></div>
+<div class="row desc"><p id="scope"></p><select id="kind" aria-label="Filter by task or observed activity"><option value="">All activity</option></select></div>
+<div id="historyGrid" tabindex="0" role="region" aria-label="History results"><table><thead id="columns"></thead><tbody id="results"></tbody></table></div>
+<p id="historyNote" class="desc" role="status"></p>
+<pre hidden id="turnHelp" aria-live="polite"></pre>
+</article>
+<div class="grid">
+<article>
+<h2>Command output kept local</h2>
+<div class="big"><span id="removed"></span><small id="reduction"></small></div>
+<div class="track"><div id="track"></div></div>
+<div class="split"><span id="sent"></span><span id="raw"></span></div>
+<p class="desc" id="stats"></p>
+<p class="desc line">Counts compare full logs with Sift previews in this project. They measure bytes, not billed tokens.</p>
+<details id="how"><summary>How to use Sift</summary><pre id="examples"></pre></details>
+<details id="recent"><summary>Recent commands</summary><pre id="list"></pre></details>
+</article>
+<article>
+<h2 id="action"></h2>
+<p class="desc" style="margin-top:9px" id="explain"></p>
+<div class="actions"><button class="primary" id="copy"></button><button id="review">Review note</button></div>
+<p role="status" id="feedback"></p>
+<pre hidden id="note"></pre>
+<textarea hidden id="manual" readonly aria-label="Copy this text manually"></textarea>
+<p class="desc line">A fresh thread starts a new context. Carry over active decisions and file references. Keep the original chat available for details.</p>
+</article>
+</div>
+<div class="hint"><strong>Reading the numbers</strong><span id="hint"></span></div>
+<footer><span>Local only · Rebuild to refresh history, logs and handoff<br>Codex counters include repeated inputs. They do not measure remaining subscription quota.</span><button id="refresh">Copy refresh command</button></footer>
+</main>
+<script id="data" type="application/json">SIFT_DATA_HERE</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("data").textContent);
+const u=data.usage,l=data.logs,cmd=data.command;
+const $=id=>document.getElementById(id), set=(id,t)=>{$(id).textContent=t};
+const fmt=n=>Number(n).toLocaleString("en-US"), size=n=>n>=1e6?(n/1e6).toFixed(2)+" MB":n>=1000?(n/1000).toFixed(1)+" kB":n+" B";
+set("date",data.generated);
+function draw(u,selection){
+$("chart").replaceChildren();
+$("hero").hidden=!u;
+if(u){
+ set("lead",selection[0].toUpperCase()+selection.slice(1)+" thread in this project · Totals across "+fmt(u.requests)+" model requests");
+ set("input",fmt(u.last_input));
+ set("scale",u.window?Math.round(100*u.last_input/u.window)+"% of the "+fmt(u.window)+" context window":"Most recent recorded call");
+ set("reuse",u.cache_pct.toFixed(1)+"%");
+ set("sample","Last "+u.recent_count+" requests");
+ set("totalcached",fmt(u.cached));set("totalfresh",fmt(u.fresh));set("totalout",fmt(u.output));
+ const series=u.series,n=series.length,svg=$("chart"),ns="http://www.w3.org/2000/svg";
+ const peak=series.reduce((m,v)=>Math.max(m,v[0]),1)*1.08;
+ function node(tag,attrs){const x=document.createElementNS(ns,tag);Object.entries(attrs).forEach(([k,v])=>x.setAttribute(k,v));svg.append(x);return x}
+ const y=value=>156-value*145/peak,x=i=>1000*i/Math.max(1,n-1);
+ for(let i=0;i<4;i++)node("line",{x1:0,x2:1000,y1:156-i*43,y2:156-i*43,stroke:"#39544b","stroke-width":1});
+ const stride=Math.max(1,Math.floor(n/1100)),points=[];
+ for(let i=0;i<n-1;i+=stride)points.push(i);
+ points.push(n-1);
+ function shape(k,fill,line){let coords=points.map(i=>x(i)+","+y(series[i][k])).join(" ");
+ if(n===1)coords+=" 1000,"+y(series[0][k]);
+ node("polygon",{points:"0,156 "+coords+" 1000,156",fill});
+ node("polyline",{points:coords,fill:"none",stroke:line,"stroke-width":2})}
+ shape(0,"#ae664a","#fd8354");shape(1,"#588363","#c7ef91");
+ const marker=node("line",{y1:8,y2:156,stroke:"#ffffff","stroke-dasharray":"4 4",opacity:.85});
+ let index=n-1;
+ function select(i){
+ index=Math.max(0,Math.min(i,n-1));const [input,cached]=series[index];
+ const pos=Math.min(999,Math.max(1,x(index)));marker.setAttribute("x1",pos);marker.setAttribute("x2",pos);
+ set("call","Call "+fmt(index+1)+" / "+fmt(n));set("cached",fmt(cached)+" cached");set("fresh",fmt(input-cached)+" fresh");
+ svg.setAttribute("aria-valuenow",index+1);svg.setAttribute("aria-valuetext","Call "+(index+1)+", "+input+" input, "+cached+" cached");
+ set("peak",index===u.largest?"Latest request":"Peak fresh input");
+ }
+ svg.setAttribute("aria-valuemin",1);svg.setAttribute("aria-valuemax",n);
+ svg.onpointermove=e=>{const rect=svg.getBoundingClientRect();select(Math.round((e.clientX-rect.left)*(n-1)/rect.width))};
+ svg.onpointerleave=()=>select(n-1);
+ $("peak").hidden=n===1;
+ $("peak").onclick=()=>select(index===u.largest?n-1:u.largest);
+ svg.onkeydown=e=>{if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();select(e.key==="Home"?0:e.key==="End"?n-1:index+(e.key==="ArrowRight"?1:-1))}};
+ select(n-1);
+}else{
+ $("hero").hidden=true;
+ set("lead","No local Codex counters found for this project. Sift still works for tests and builds.");
+}
+set("hint",u&&u.cache_pct>=80?"Much of the recent input was reused. Staying in this chat may be efficient for a related follow-up. A small handoff can help when switching tasks or approaching the context limit.":"The chart separates cached reads and fresh input. Compare both with test outcomes and elapsed time before deciding whether to start over.");
+}
+draw(u,data.selection);
+set("removed",size(l.avoided));set("reduction",l.raw?l.percent.toFixed(1)+"% less output":"");
+$("track").style.width=(l.raw?100*l.sent/l.raw:0)+"%";
+set("sent",size(l.sent)+" previewed");set("raw",size(l.raw)+" captured");
+set("stats",l.checks?fmt(l.shortened)+" of "+fmt(l.checks)+" command outputs shortened.":"Run a verbose check with Sift to start measuring.");
+$("recent").hidden=!l.checks;$("how").open=!l.checks;
+set("list",l.recent.map(r=>String(r.id)+"   "+(r.status===null?"stdin":"exit "+r.status)+"   "+size(r.raw)+" → "+size(r.sent)).join("\n"));
+set("examples",cmd+" run -- python3 -m unittest -v\n"+cmd+" show LOG_ID --lines 10:30\n"+cmd+" status");
+
+set("action",data.note?"Continue in a fresh chat":"Save a short handoff");
+const prompt=data.note||("Prepare a short handoff for this project with "+cmd+" handoff --goal '...' --done '...' --keep '...' --file '...' --next '...'. Fill in verified progress, constraints and the next step. Omit secrets and raw logs.");
+set("explain",data.note?"Your saved note is "+new TextEncoder().encode(data.note).length+" bytes. Review it before pasting it into a new Codex chat in this project.":"Copy this instruction into your current Codex chat. After the note is saved, rebuild this report.");
+set("copy",data.note?"Copy handoff":"Copy instruction");set("note",prompt);
+$("review").addEventListener("click",()=>{$("note").hidden=!$("note").hidden;set("review",$("note").hidden?"Review note":"Hide note")});
+async function copy(text,success){
+ try{await navigator.clipboard.writeText(text);set("feedback",success);$("manual").hidden=true}
+ catch(e){$("manual").hidden=false;$("manual").value=text;$("manual").focus();$("manual").select();set("feedback","Copy the selected text with your keyboard.")}
+}
+$("copy").addEventListener("click",()=>copy(prompt,data.note?"Copied. Paste into a new project chat.":"Copied. Paste into this chat."));
+$("refresh").addEventListener("click",()=>copy(cmd+" report --open","Refresh command copied."));
+const titleCase=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const taskTitle=m=>m.task?titleCase(m.task):"Unclassified";
+function provenance(m){
+ if(!m.task)return "";
+ return m.task_source==="manual"?"Manual":"Auto · "+m.task_confidence;
+}
+const past=data.history;
+if(past){
+ $("historyJump").hidden=$("history").hidden=false;
+ let view="models",drill=null;
+ const buttons=document.querySelectorAll("[data-view]");
+ const kinds=$("kind");
+ const titles={same:"Same model and effort",effort:"Effort only",model:"Model changed"};
+ const fraction=(yes,n)=>n?fmt(yes)+" / "+fmt(n):"—";
+ const dateText=t=>t?new Date(t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}):"—";
+ for(const id of Object.keys(past.filters)){
+  const [field,value]=id.split(".");
+  kinds.add(new Option(({task:"Task",observed:"Observed",task_source:"Source"}[field])+" · "+value,id));
+ }
+ function inspectTurn(r){
+  const text=[
+   dateText(r.at)+"  ·  Thread "+r.thread+"  ·  Turn "+r.turn+"  ·  "+r.phase,
+   r.model+" / "+r.effort+"  ·  "+r.calls+" requests  ·  "+fmt(r.cached)+" cached input  ·  "+r.tools+" tools  ·  "+r.rereads+" repeated reads",
+   [taskTitle(r),provenance(r),r.task_reason].filter(Boolean).join("  ·  "),
+   r.progress+"  ·  Tests "+r.tests+"  ·  Observed "+r.observed,
+   r.change?"From "+r.previous.model+" / "+r.previous.effort+" ("+r.previous.id+")  ·  First request "+fmt(r.first_input-r.first_cached)+" fresh and "+fmt(r.first_cached)+" cached":"No adjacent request comparison",
+   "Optional correction  ·  Replace the example type before running in this project",
+   cmd+" label "+r.id+" --task "+(r.task_source==="manual"?"clear":r.task||"other"),
+   "Use --task clear to restore detection. Use label --help for all options. Rebuild the report after a change."
+  ];
+  set("turnHelp",text.join("\n"));$("turnHelp").hidden=false;
+  $("turnHelp").scrollIntoView({block:"nearest"});
+ }
+ function row(parent,values){
+  const tr=document.createElement("tr");
+  for(const v of values){
+   const cell=document.createElement(parent==="columns"?"th":"td");
+   if(v instanceof Node)cell.append(v);else cell.textContent=v;
+   tr.append(cell);
+  }
+  $(parent).append(tr);
+ }
+ function drawHistory(){
+  for(const btn of buttons)btn.setAttribute("aria-pressed",String(btn.dataset.view===view));
+  const [key,value]=kinds.value.split(".");
+  const turns=past.turns.filter(r=>(!key||r[key]===value)&&(!drill||r.change===drill)), group=past.filters[kinds.value]||past;
+  $("turnHelp").hidden=true;
+  $("results").replaceChildren();$("columns").replaceChildren();
+  $("historyGrid").scrollTop=$("historyGrid").scrollLeft=0;
+  const done=turns.filter(r=>r.phase==="completed").length,n=new Set(turns.map(t=>t.thread)).size;
+  set("scope",(drill?titles[drill]+" · ":"")+(data.selection==="selected"?"Selected thread":n+(n===1?" thread":" threads"))+" · "+fmt(turns.length)+(turns.length===1?" measured turn":" measured turns")+" · "+fmt(done)+" completed"+(past.skipped?" · "+past.skipped+" unreadable files":""));
+  if(view==="models"){
+   row("columns",["Model","Effort","Turns","Median fresh","Median output","Retries","Checks passed","Rated solved"]);
+   for(const m of group.models)row("results",[m.model,m.effort,fmt(m.turns),fmt(m.median_fresh),fmt(m.median_output),fmt(m.retries),fraction(m.passed,m.checks),fraction(m.solved,m.rated)]);
+   set("historyNote","Completed turns only. Token medians are per turn. Retries are totals. Checks use each turn’s last conclusive result. Solved counts use your ratings. A dash means no evidence. Task difficulty varies.");
+  }else if(view==="changes"){
+   row("columns",["Between turns","Samples","Median reuse","Median fresh","No cache"]);
+   for(const c of group.changes){
+    const link=document.createElement("button");link.className="trace";link.textContent=titles[c.change];
+    link.onclick=()=>{view="turns";drill=c.change;drawHistory();$("results").querySelector("button")?.focus()};
+    row("results",[link,fmt(c.samples),c.median_cache+"%",fmt(c.median_fresh),fraction(c.zero_cache,c.samples)]);
+   }
+   set("historyNote","First request after a turn in the same thread, including ongoing work. The filter applies to the later turn. These observations cannot establish what caused a cache miss.");
+  }else{
+   row("columns",["Turn ID","Task type","Started","Model","Effort","Fresh","Output","Retries","Check","Outcome"]);
+   for(const r of turns){
+    const id=document.createElement("button");id.textContent=r.id;id.onclick=()=>inspectTurn(r);
+    const tag=document.createElement("span"),source=document.createElement("small");
+    tag.className="guess";tag.textContent=taskTitle(r);tag.title=r.task_reason;
+    source.textContent=provenance(r);tag.append(document.createElement("br"),source);
+    row("results",[id,tag,dateText(r.at),r.model,r.effort,fmt(r.fresh),fmt(r.output),r.retries,r.progress,r.outcome||(r.phase==="completed"?"Unrated":r.phase)]);
+   }
+   set("historyNote",(drill?"Click Turns to clear the switch filter. ":"")+"Select a turn ID for context, test results and the command to label it. Automatic labels use local rules. Use the Mac menu to correct the latest turn.");
+  }
+  if(!$("results").children.length)set("historyNote","No matching observations yet. Rebuild this report after more Codex work.");
+ }
+ for(const btn of buttons)btn.onclick=()=>{drill=null;view=btn.dataset.view;drawHistory()};
+ kinds.onchange=()=>{drill=null;drawHistory()};drawHistory();
+}
+let lastChart="",loading=false;
+const pct=n=>n==null?"—":n.toFixed(1)+"%";
+function paused(){
+ $("recommend").hidden=true;
+ delete $("live").dataset.level;
+ set("signal","Monitor paused");
+ set("tip","Open Sift Live or run codex-sift watch in this project to resume monitoring.");
+}
+window.siftLive=({task:m,series,heartbeat})=>{
+ if(!heartbeat||Math.abs(Date.now()/1000-heartbeat)>25){paused();return}
+ $("taskInfo").hidden=$("setting").hidden=$("meters").hidden=$("checks").hidden=!m;
+ const rec=m?.recommendation;
+ $("recommend").hidden=!rec;
+ if(rec)set("recommend",["Next request",rec.action,rec.setting,rec.why,rec.fresh_start?"New chat · "+rec.fresh_start:null].filter(Boolean).join(" · "));
+ $("live").dataset.level=m?m.level:0;
+ set("stamp","Updated "+new Date(heartbeat*1000).toLocaleTimeString());
+ if(!m){
+  set("signal","Live · Waiting for Codex");
+  set("tip","Start a Codex task in this project.");
+  if(lastChart!=="waiting")draw(null,"Monitored");
+  lastChart="waiting";
+  return;
+ }
+ set("signal","Live · "+(m.active?"Working":"Idle")+" · Turn "+fmt(m.turn)+" · "+fmt(m.calls)+" requests");
+ set("setting",(m.model||"Unknown model")+" · "+(m.effort||"unknown")+" effort"+(m.outcome?" · Rated "+m.outcome:""));
+ set("taskName",taskTitle(m));set("taskReason",[provenance(m),m.task&&m.complexity?titleCase(m.complexity):"",m.task_reason].filter(Boolean).join(" · "));
+ set("ctx",pct(m.pct));set("hit",pct(m.cache));set("newTokens",fmt(m.fresh));set("generated",fmt(m.output));
+ set("tools",fmt(m.tools));set("reads",fmt(m.rereads));set("retry",fmt(m.retries));
+ set("checks",m.progress+"  ·  Tests  "+m.tests);
+ if($("tip").textContent!==m.advice)set("tip",m.advice);
+ const key=JSON.stringify([m.window,series]);
+ if(key===lastChart)return;
+ lastChart=key;
+ let cached=0,fresh=0,output=0,largest=0,peak=-1;
+ series.forEach(([i,c,o],n)=>{cached+=c;fresh+=i-c;output+=o;if(i-c>peak){peak=i-c;largest=n}});
+ draw(series.length?{series,requests:series.length,last_input:m.input,window:m.window,cache_pct:m.cache,
+  recent_count:m.samples,cached,fresh,output,largest}:null,"Monitored");
+};
+function poll(){
+ if(loading||document.hidden)return;
+ loading=true;
+ const script=document.createElement("script");
+ script.src="live.js?t="+Date.now();
+ script.onload=script.onerror=e=>{loading=false;script.remove();if(e.type==="error")paused()};
+ document.head.append(script);
+}
+if(data.selection==="selected"){
+ $("live").hidden=true;
+}else if(location.protocol==="file:"){
+ poll();setInterval(poll,2000);document.addEventListener("visibilitychange",poll);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sift · Live HUD</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--accent:#83c5ff;--fill:#1288fc;--state:#86dfb2;--quiet:#b5b5b5;--edge:#3a3a3a}
+body{margin:0;background:#121212;color:#f3f3f3;font:14px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums}
+body[data-level="1"]{--accent:#ffc475;--fill:#ffaf39;--state:#ffc475}
+body[data-level="2"]{--accent:#ff988e;--fill:#ff6757;--state:#ff988e}
+main{max-width:490px;margin:0 auto;padding:clamp(10px,4vw,23px)}
+header,section div,details div,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{margin:4px 2px 17px}
+h1{font-size:18px;font-weight:600;margin:0;display:flex;align-items:center;gap:9px}
+#state{font-size:13px;color:var(--state);font-weight:500}
+article{background:#222;border:1px solid var(--edge);border-radius:18px;overflow:hidden}
+section,details{padding:17px 18px}
+#context{color:var(--accent);font-size:21px;font-weight:600}
+.bar{height:9px;background:#454545;border-radius:10px;overflow:hidden;position:relative;margin:6px 0}
+.bar i{height:100%;width:0;background:var(--fill);border-radius:inherit}
+.bar:before,.bar:after{content:"";position:absolute;left:80%;height:100%;border-left:1px solid #2228}.bar:after{left:90%}
+small,details,footer,#count,.row{color:var(--quiet);font-size:13px}
+.stats{margin:18px 0;align-items:start}
+.stats span{display:grid;gap:4px}.stats b{font-size:17px}
+b{font-weight:550;color:#f5f5f5;overflow-wrap:anywhere;text-align:right}
+.stats b{text-align:left}
+.row{margin-top:8px}
+#pick{border-top:1px solid var(--edge);margin-top:15px;padding-top:13px}
+#pick strong{display:block;color:#c7ef91;font-size:16px;margin:3px 0}
+#pick small{display:block}
+#freshChoice{margin-top:8px;color:#e0e3ea}
+p{margin:14px 0 0;border-top:1px solid var(--edge);padding-top:13px;font-size:14px;color:var(--state)}
+details{border-top:1px solid var(--edge);padding-top:13px;padding-bottom:13px}
+summary{cursor:pointer;font-weight:550;color:#eee}summary:focus-visible{outline:2px solid var(--accent)}
+details div{margin-top:10px}
+footer{margin:14px 2px;flex-wrap:wrap;font-size:12px}
+[hidden]{display:none}
+@media(max-width:300px){.stats{flex-wrap:wrap}section{padding:12px}}
+</style>
+<main>
+<header><h1><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path stroke="#c7ef91" stroke-width="2.6" stroke-linecap="round" d="M2 4h16M2 10h11M2 16h6"/><path stroke="#fd8354" stroke-linecap="round" stroke-width="2.6" d="M15 16h3"/></svg>Sift</h1><span id="state" role="status">Connecting…</span></header>
+<article>
+<section>
+<div>Context used <strong id="context">—</strong></div>
+<div class="bar"><i id="bar"></i></div>
+<small id="count"></small>
+<div class="stats"><span><small>Cache reuse</small><b id="cache"></b></span><span><small>Retries</small><b id="retries"></b></span><span><small>Tests</small><b id="tests"></b></span></div>
+<div class="row">Task <b id="type"></b></div>
+<div class="row">Model <b id="model"></b></div>
+<div class="row">Effort <b id="effort"></b></div>
+<aside id="pick" hidden aria-live="polite">
+<small id="pickAction"></small><strong id="pickSetting"></strong>
+<small id="pickWhy"></small><small id="freshChoice"></small>
+</aside>
+<p id="advice" hidden></p>
+</section>
+<details open><summary>Task details</summary>
+<div>Fresh input <b id="fresh"></b></div>
+<div>Output tokens <b id="output"></b></div>
+<div>Tool calls <b id="tools"></b></div>
+<div>Repeated reads <b id="rereads"></b></div>
+<div>Verification <b id="progress"></b></div>
+</details>
+</article>
+<footer><span id="turn"></span><span id="stamp"></span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),set=(id,t)=>$(id).textContent=t;
+const num=n=>n==null?"—":n.toLocaleString(),pct=n=>n==null?"—":n.toFixed(1)+"%";
+const cap=t=>t?t[0].toUpperCase()+t.slice(1):"—";
+const status={context:"Plan a handoff","near-limit":"Context nearly full",loop:"Repeated failure",failed:"Check failed",setup:"Check test setup",check:"Verify changes",recheck:"Verify changes",cache:"Low cache reuse",reread:"Repeated reads"};
+let running=false;
+async function update(){
+ if(running)return;
+ running=true;
+ try{
+  const response=await fetch("metrics",{cache:"no-store"});
+  if(!response.ok)throw Error();
+  const {task:m,time}=await response.json();
+  if(!time||Math.abs(Date.now()/1000-time)>25)throw Error();
+  document.body.dataset.level=m.level||0;
+  set("state",status[m.reason]||(m.active?"Working":m.turn?"Idle":"Waiting for Codex"));
+  set("context",pct(m.pct));$("bar").style.width=Math.min(100,Math.max(0,m.pct||0))+"%";
+  set("count",m.window?num(m.input)+" of "+num(m.window)+" tokens":"No context reading");
+  set("cache",pct(m.cache));
+  for(const id of ["tools","retries","rereads","fresh","output"])set(id,num(m[id]));
+  set("tests",(m.tests||"—").split(" · ")[0].replace(" passed",""));
+  set("type",m.task?cap(m.task)+(m.task_source==="manual"?" · Manual":" · Auto · "+m.task_confidence):"Unclassified");
+  set("model",m.model||"—");set("effort",cap(m.effort));set("progress",m.progress||"—");
+  const r=m.recommendation;
+  $("pick").hidden=!r;
+  if(r){
+    set("pickAction",["Next request",m.task&&m.complexity?cap(m.complexity):"",r.action].filter(Boolean).join(" · "));
+    set("pickSetting",r.setting||"");
+    set("pickWhy",r.why);
+    set("freshChoice",r.fresh_start?"New chat · "+r.fresh_start:"");
+  }
+  set("advice",m.advice||"");$("advice").hidden=!m.advice||m.reason==="ok";
+  set("turn",m.turn?"Turn "+num(m.turn)+" · "+num(m.calls)+" requests":"");
+  set("stamp","Updated "+new Date(time*1000).toLocaleTimeString());
+ }catch(e){
+  $("pick").hidden=true;
+  document.body.dataset.level="1";set("state","Offline · last reading");set("advice","Open Sift Live and copy a fresh panel link from the menu bar.");$("advice").hidden=false;
+ }finally{running=false}
+}
+update();setInterval(update,2000);document.addEventListener("visibilitychange",update);
+</script>
+</html>

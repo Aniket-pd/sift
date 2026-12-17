@@ -1,0 +1,56 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: '3.9'
+          - os: ubuntu-latest
+            python: '3.14'
+          - os: macos-15
+            python: '3.13'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test core, samples and zipapp
+        run: |
+          python -m unittest -q
+          python measure.py
+          python build.py
+          python dist/codex-sift demo
+          python benchmarks/coverage.py dist/codex-sift
+      - name: Test the source archive from a clean directory
+        run: |
+          python build.py --source
+          python -m zipfile -e dist/*-source.zip "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release/codex-sift"
+          python -m unittest -q
+      - name: Check wheel entry point and package data
+        if: matrix.python == '3.14'
+        run: |
+          python -m pip install --no-deps .
+          cd "$RUNNER_TEMP"
+          codex-sift demo
+          CODEX_HOME="$RUNNER_TEMP/empty" codex-sift report
+      - name: Compile and verify the optional app
+        if: runner.os == 'macOS'
+        run: python macos/install.py --build-only

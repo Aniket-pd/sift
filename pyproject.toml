@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-sift"
+dynamic = ["version"]
+description = "Preview noisy test and build logs, then retrieve exact lines without rerunning the command."
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["cli", "developer-tools", "logs", "testing", "codex"]
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/Aniket-pd/sift"
+Issues = "https://github.com/Aniket-pd/sift/issues"
+
+[project.scripts]
+codex-sift = "codex_sift.cli:main"
+
+[tool.setuptools]
+packages = ["codex_sift"]
+
+[tool.setuptools.dynamic]
+version = {attr = "codex_sift.__version__"}
+
+[tool.setuptools.package-data]
+codex_sift = ["*.html"]
