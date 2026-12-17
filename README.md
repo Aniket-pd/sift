@@ -10,7 +10,7 @@ Sift is a local command-line tool for developers and coding assistants. It picks
 
 ## Try it in 30 seconds
 
-Python 3.9+ with the standard library. No account, API key or package install required.
+Python 3.9+ with the standard library. No account, API key or package install required. Download the [single-file CLI and checksums](https://github.com/Aniket-pd/sift/releases/latest) and run `python3 codex-sift demo`, or try the source checkout below.
 
 ```sh
 git clone https://github.com/Aniket-pd/sift.git

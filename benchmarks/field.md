@@ -19,11 +19,22 @@ The Python runner puts tracebacks at the end, so a tail worked well. The Node ru
 
 At 512 bytes Sift missed Python's assertion location. It missed both the Node assertion location and the conflicting values. Looking up the omitted details from the saved logs restored all four groups without another test run. For Python, searching for `AssertionError` and then reading lines 71–87 added 58 + 992 bytes, bringing the total to 1,528 bytes. For Node, searching for `not ok` and then reading lines 10–35 added 70 + 1,200 bytes, for 1,755 bytes total. The 1,200-byte initial budget used fewer bytes overall in both examples.
 
-These are byte counts from one run, excluding JSON serialization and the text of follow-up commands. Paths, timings, receipt format and test runner versions affect the counts. Matching evidence does not establish that a person or model diagnosed the problem correctly. Neither developer time nor cost savings were measured.
+### A single lookup with context
+
+We reran the same suites with surrounding-line search enabled. All table scores stayed the same. Starting from the 512-byte previews, we searched for `AssertionError`, which was visible in both previews. The smallest radius that restored all four groups was three lines on each side for Python and six for Node. The lookup used its default 2,400-byte budget.
+
+| Suite | Initial bytes | Lookup | Lookup bytes | Combined bytes | Two-step total above |
+| --- | ---: | --- | ---: | ---: | ---: |
+| CPython JSON | 478 | `--find AssertionError -C 3` | 782 | 1,260 | 1,528 |
+| Fastify content type | 485 | `--find AssertionError -C 6` | 569 | 1,054 | 1,755 |
+
+The single lookup reduced returned text for both cases. Python still used fewer bytes with a 1,200-byte initial budget. Capping the lookup itself at 512 bytes hid the assertion location in both suites. We found the radii by trying successively larger values offline. The table counts only one lookup at the chosen radius. Trial and error in an actual session would cost more.
+
+Counts exclude JSON serialization and the text of follow-up commands. Paths, timings, receipt format and test runner versions affect the counts. Matching evidence does not establish that a person or model diagnosed the problem correctly. Neither developer time nor cost savings were measured.
 
 ## Reproduce in a temporary directory
 
-The sample used Sift 0.9.0 on macOS arm64. The SHA-256 prefix of `codex_sift/logs.py` was `4ab02c0b13a049e1`. Use locally trusted copies of the following versions.
+The sample used Sift 0.9.0 on macOS arm64. The SHA-256 prefix of `codex_sift/logs.py` was `4ab02c0b13a049e1` for the original table and `e6f61b3c9c26af69` for the context rerun. Use locally trusted copies of the following versions.
 
 - [CPython v3.14.2](https://github.com/python/cpython/tree/v3.14.2/Lib/test/test_json) with the standard library test suite and C extension. The SHA-256 prefix for `test_decode.py` was `7905c620f00c028e`.
 - [fast-content-type-parse 3.0.0](https://www.npmjs.com/package/fast-content-type-parse/v/3.0.0) with Node v24.8.0. The SHA-256 prefixes were `893356e67ebc0b76` for `index.js` and `bb7b259720c8a8b1` for `test/index.test.js`.
@@ -57,6 +68,7 @@ Capture both runs at each budget. Each changed suite should exit 1. Check that e
 
 ```sh
 for budget in 2400 1200 512; do
+  export XDG_STATE_HOME="$scratch/state-$budget"
   python3 ./sift run --json --limit "$budget" -- python3 -B -m unittest -v \
     test_decode test.test_json.test_unicode test.test_json.test_indent > "python-$budget.json"
   test "$?" = 1 || break
@@ -71,6 +83,7 @@ Score each output with the same rubric. For Python the four groups are both fail
 ```sh
 python3 - <<'PY'
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -91,6 +104,7 @@ for suite, required in groups.items():
         return sum(all(part.encode() in data for part in group) for group in required)
 
     for n in (2400, 1200, 512):
+        os.environ["XDG_STATE_HOME"] = str(Path.cwd() / f"state-{n}")
         result = json.loads(Path(f"{suite}-{n}.json").read_text())
         assert result["exit"] == 1 and result["partial"]
         view = result["preview"].encode()
@@ -104,6 +118,16 @@ for suite, required in groups.items():
             hits = subprocess.check_output(show + ["--find", term])
             lines = subprocess.check_output(show + ["--lines", span])
             print("after lookup", len(view + hits + lines), score(view + hits + lines))
+            for radius in range(21):
+                args = show + ["--find", "AssertionError", "-C", str(radius)]
+                context = subprocess.check_output(args)
+                if score(view + context) == 4:
+                    print("radius", radius, "bytes", len(context), "total", len(view + context))
+                    small = subprocess.check_output(args + ["--limit", "512"])
+                    print("capped lookup score", score(view + small))
+                    break
+            else:
+                print("No radius recovered all four groups")
 PY
 ```
 
