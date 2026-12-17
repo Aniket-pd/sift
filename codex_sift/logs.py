@@ -289,7 +289,9 @@ def write_json(output, status, data, size, partial=False, key=None):
     output.flush()
 
 
-def capture(store, argv, limit, stdin=None, stdout=None, *, no_store=False, as_json=False):
+def capture(
+    store, argv, limit, stdin=None, stdout=None, *, no_store=False, as_json=False
+):
     """Run a noninteractive child or filter stdin. No shell or implicit command rerun."""
     output = sys.stdout.buffer if stdout is None else stdout
     command_hash = None
@@ -297,71 +299,70 @@ def capture(store, argv, limit, stdin=None, stdout=None, *, no_store=False, as_j
     start = time.monotonic()
     if no_store:
         key = None
-        spool = tempfile.TemporaryFile()
     else:
         store.clean()
         key = store.identifier()
-        spool = tempfile.NamedTemporaryFile(dir=store.path, prefix=".run-", delete=False)
-    try:
-        with spool:
-            if argv:
-                if not no_store:
-                    command_hash = hashlib.sha256(
-                        b"\0".join(os.fsencode(s) for s in [os.getcwd(), *argv])
-                    ).hexdigest()
-                try:
-                    status = subprocess.run(
-                        argv, stdout=spool, stderr=subprocess.STDOUT, check=False
-                    ).returncode
-                    if status < 0:
-                        status = 128 - status
-                except OSError as exc:
-                    missing = isinstance(exc, FileNotFoundError)
-                    status = 127 if missing else 126
-                    reason = "not found" if missing else "is not runnable"
-                    message = f"codex-sift: executable {reason}"
-                    if as_json:
-                        write_json(output, status, (message + "\n").encode(), 0)
-                    else:
-                        print(message, file=sys.stderr)
-                    return status
-            else:
-                shutil.copyfileobj(stdin or sys.stdin.buffer, spool)
-            spool.flush()
-            size = os.fstat(spool.fileno()).st_size
-            data, fingerprint = compact(
-                store, spool, size, key, status, command_hash, limit
-            )
-        if not no_store:
-            if fingerprint is not None:
-                os.replace(spool.name, store.raw(key))
-            store.record(
-                {
-                    "at": now(),
-                    "id": key,
-                    "raw": size,
-                    "sent": len(data),
-                    "status": status,
-                    "command": command_hash,
-                    "digest": fingerprint,
-                    "seconds": round(time.monotonic() - start, 3),
-                }
-            )
-        if as_json:
-            write_json(output, status, data, size, len(data) < size, key)
-        else:
-            output.write(data)
-            output.flush()
-        return 0 if status is None else status
-    finally:
-        if not no_store:
+    with tempfile.TemporaryFile() if no_store else store.capture_file() as spool:
+        if argv:
+            if not no_store:
+                command_hash = hashlib.sha256(
+                    b"\0".join(os.fsencode(s) for s in [os.getcwd(), *argv])
+                ).hexdigest()
             try:
-                os.unlink(spool.name)
-            except FileNotFoundError:
-                pass
+                status = subprocess.run(
+                    argv, stdout=spool, stderr=subprocess.STDOUT, check=False
+                ).returncode
+                if status < 0:
+                    status = 128 - status
+            except OSError as exc:
+                missing = isinstance(exc, FileNotFoundError)
+                status = 127 if missing else 126
+                reason = "not found" if missing else "is not runnable"
+                message = f"codex-sift: executable {reason}"
+                if as_json:
+                    write_json(output, status, (message + "\n").encode(), 0)
+                else:
+                    print(message, file=sys.stderr)
+                return status
+        else:
+            shutil.copyfileobj(stdin or sys.stdin.buffer, spool)
+        spool.flush()
+        size = os.fstat(spool.fileno()).st_size
+        data, fingerprint = compact(
+            store, spool, size, key, status, command_hash, limit
+        )
+        if fingerprint is not None:
+            if os.name != "posix":
+                spool.close()
+            os.replace(spool.name, store.raw(key))
+    if not no_store:
+        store.record(
+            {
+                "at": now(),
+                "id": key,
+                "raw": size,
+                "sent": len(data),
+                "status": status,
+                "command": command_hash,
+                "digest": fingerprint,
+                "seconds": round(time.monotonic() - start, 3),
+            }
+        )
+    if as_json:
+        write_json(output, status, data, size, len(data) < size, key)
+    else:
+        output.write(data)
+        output.flush()
+    return 0 if status is None else status
 
 
-def show(store, key, span, find, raw, limit):
+def show(store, key, span, find, raw, limit, *, context=None):
+    if context is not None:
+        if find is None:
+            raise ValueError("--context requires --find")
+        if not 0 <= context <= 20:
+            raise ValueError("--context must be between 0 and 20 lines")
+    context = context or 0
     store.clean()
     path = store.raw(key)
     if not path.is_file():
@@ -383,14 +384,24 @@ def show(store, key, span, find, raw, limit):
         left = limit - 80
         matched = False
         query = find.casefold() if find is not None else None
+        # Queue only lines not yet displayed. Overlapping windows thus share
+        # their context, even when several consecutive lines match.
+        before = deque(maxlen=context)
+        through = 0
+        width = max(32, min(512, left // (2 * context + 2) - 16))
+        shortened = False
         for i, line in lines(file):
             if find is not None:
                 folded = line.casefold()
                 match_at = folded.find(query)
                 if match_at < 0:
-                    continue
+                    if i > through:
+                        if context:
+                            before.append(f"  {i}│ {crop(line, width)}\n")
+                        continue
+                    match_at = None
                 # Case folding may expand one character to several (ß → ss).
-                if len(folded) != len(line):
+                elif len(folded) != len(line):
                     offset = 0
                     for j, char in enumerate(line):
                         offset += len(char.casefold())
@@ -406,9 +417,33 @@ def show(store, key, span, find, raw, limit):
             matched = True
             if left < 60:
                 print(f"… more at line {i} · use --lines or --raw")
-                break
-            data = f"{i}│ {crop(line, left - 24, match_at)}\n"
+                return
+            marker = ""
+            if context:
+                if match_at is not None:
+                    through = i + context
+                    # Keep the nearest context first. Reserve space for the hit
+                    # itself even if it follows many unusually long lines.
+                    space = left // 3
+                    pending = []
+                    for row in reversed(before):
+                        length = len(row.encode())
+                        if length > space:
+                            shortened = True
+                            break
+                        pending.append(row)
+                        space -= length
+                        left -= length
+                    print("".join(reversed(pending)), end="")
+                    before.clear()
+                marker = "> " if match_at is not None else "  "
+            room = left - 24
+            if context:
+                room = min(room, width if match_at is None else (limit - 80) // 2)
+            data = f"{marker}{i}│ {crop(line, room, match_at)}\n"
             print(data, end="")
             left -= len(data.encode())
         if not matched:
             print("No matching lines in the preview. Use --raw for exact bytes.")
+        elif shortened:
+            print("… context shortened · increase --limit for more")

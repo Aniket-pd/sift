@@ -66,6 +66,7 @@ SOURCES = [
     "tests/test_workflows.py",
     "tests/test_demo.py",
     "tests/test_store.py",
+    "tests/test_interruption.py",
     "tests/test_context.py",
     "tests/test_logs.py",
 ] + ["codex_sift/" + name for name in APP]

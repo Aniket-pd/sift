@@ -63,7 +63,13 @@ class LogTests(unittest.TestCase):
         out = io.BytesIO()
         self.assertEqual(
             capture(
-                self.store, [], 512, io.BytesIO(payload), out, no_store=True, as_json=True
+                self.store,
+                [],
+                512,
+                io.BytesIO(payload),
+                out,
+                no_store=True,
+                as_json=True,
             ),
             0,
         )
@@ -78,8 +84,9 @@ class LogTests(unittest.TestCase):
     def test_long_receipt_command_preserves_header_and_budget(self):
         data = b"ok worker\n" * 200 + b"TypeError: retry\n"
         for command in ("测" * 40, "a" * 121):
-            with self.subTest(command=command), patch(
-                "codex_sift.logs.executable", return_value=command
+            with (
+                self.subTest(command=command),
+                patch("codex_sift.logs.executable", return_value=command),
             ):
                 out, row = self.preview(data, 512)
                 heading, *body, footer = out.decode().splitlines()
@@ -87,7 +94,9 @@ class LogTests(unittest.TestCase):
                 self.assertIn("TypeError: retry", out.decode())
                 self.assertIn(f"show {row['id']}", footer)
                 self.assertIn("--raw", footer)
-                self.assertIn(command if len(command.encode()) <= 120 else "use this CLI:", footer)
+                self.assertIn(
+                    command if len(command.encode()) <= 120 else "use this CLI:", footer
+                )
 
     def test_single_line_and_single_pass_descriptions(self):
         out, _ = self.preview(b"x" * 2048, 512)
@@ -131,13 +140,15 @@ class LogTests(unittest.TestCase):
             f"FAIL: test_{i} (app.TestInvoices.test_{i})\n"
             "Traceback (most recent call last):\n"
             f'  File "test_invoice.py", line {i}, in test_{i}\n'
-            f"AssertionError: {i} != {i+1}\n"
+            f"AssertionError: {i} != {i + 1}\n"
             for i in range(30)
         )
-        payload = (diagnostics + "Ran 30 tests in 0.1s\nFAILED (failures=30)\n").encode()
+        payload = (
+            diagnostics + "Ran 30 tests in 0.1s\nFAILED (failures=30)\n"
+        ).encode()
         out, _ = self.preview(payload, 2400)
         for i in range(30):
-            self.assertIn(f"AssertionError: {i} != {i+1}".encode(), out)
+            self.assertIn(f"AssertionError: {i} != {i + 1}".encode(), out)
         small, row = self.preview(payload, 512)
         self.assertIn(b"partial", small)
         self.assertIn(b"FAIL: test_0 ", small)
@@ -250,6 +261,40 @@ class LogTests(unittest.TestCase):
             self.store.raw("../../etc/passwd")
         self.assertEqual(stats(self.store)["avoided"], len(data.encode()) - len(out))
 
+    def test_search_context_merges_windows_and_marks_only_matches(self):
+        data = b"first HIT\nbefore\nhit again\nHIT\nafter\n" + b".\n" * 999 + b"Hit\n"
+        _, row = self.preview(data, 512)
+        result = io.StringIO()
+        with redirect_stdout(result):
+            show(self.store, row["id"], None, "hit", False, 512, context=1)
+        self.assertEqual(
+            result.getvalue().splitlines(),
+            [
+                "> 1│ first HIT",
+                "  2│ before",
+                "> 3│ hit again",
+                "> 4│ HIT",
+                "  5│ after",
+                "  1004│ .",
+                "> 1005│ Hit",
+            ],
+        )
+
+    def test_context_preserves_first_match_under_tight_budget(self):
+        wide = "π" * 5000 + "\n"
+        data = wide * 20 + "ß" * 400 + "NEEDLE" + "界" * 300 + "\n" + wide * 20
+        _, row = self.preview(data.encode(), 512)
+        for count in (1, 2, 20):
+            result = io.StringIO()
+            with self.subTest(count=count), redirect_stdout(result):
+                show(self.store, row["id"], None, "needle", False, 512, context=count)
+                text = result.getvalue()
+                self.assertIn("> 21│", text)
+                self.assertIn("NEEDLE", text)
+                self.assertIn("  20│", text)
+                self.assertIn("  22│", text)
+                self.assertLessEqual(len(text.encode()), 512)
+
     def test_retention_is_local(self):
         _, row = self.preview(b"log\n" * 2000)
         path = self.store.raw(row["id"])
@@ -294,6 +339,16 @@ class LogTests(unittest.TestCase):
         store = Store(self.repo, self.base / "state" / "codex-sift")
         key = next(store.rows())["id"]
         self.assertEqual(call("show", key, "--raw").stdout, data)
+        for flag in ("-C", "--context"):
+            result = call("show", key, "--find", "original", flag, "2")
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(b"> 1", result.stdout)
+        for args in (
+            ("--raw", "-C", "1"),
+            ("--find", "a", "-C", "21"),
+            ("--find", "a", "-C", "-1"),
+        ):
+            self.assertEqual(call("show", key, *args).returncode, 2)
         self.assertEqual(
             call("run", "--", "bad-command-that-is-not-here-918273").returncode, 127
         )

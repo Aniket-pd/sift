@@ -80,7 +80,7 @@ def parser():
         "show",
         help="Look up saved lines without rerunning",
         description="Read a shortened run's original log in the same checkout.",
-        epilog=f"Example: {cmd} show ID --lines 12:20",
+        epilog=f"Example: {cmd} show ID --find AssertionError -C 2",
     )
     view.add_argument("id", help="12-character ID from a shortened preview")
     options = view.add_mutually_exclusive_group()
@@ -88,6 +88,13 @@ def parser():
         "--lines", metavar="A:B", help="Single line or inclusive range, starting at 1"
     )
     options.add_argument("--find", help="Case-insensitive literal search")
+    view.add_argument(
+        "-C",
+        "--context",
+        type=int,
+        metavar="N",
+        help="Include up to N lines before and after each --find match (0–20). > marks matches.",
+    )
     options.add_argument(
         "--raw", action="store_true", help="Write the original bytes to stdout"
     )
@@ -265,7 +272,7 @@ def _dispatch():
 
         return watch(store, a)
     if a.action == "show":
-        show(store, a.id, a.lines, a.find, a.raw, a.limit)
+        show(store, a.id, a.lines, a.find, a.raw, a.limit, context=a.context)
     elif a.action == "handoff":
         if a.clear and any((a.goal, a.done, a.next, a.keep, a.file)):
             p.error("Use --clear by itself")

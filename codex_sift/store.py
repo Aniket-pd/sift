@@ -5,10 +5,15 @@ import json
 import os
 import re
 import secrets
+import stat
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+if os.name == "posix":
+    import fcntl
 
 
 def now():
@@ -75,8 +80,55 @@ class Store:
             raise ValueError("Invalid log path")
         return path
 
+    @contextmanager
+    def capture_file(self):
+        """Keep active captures distinguishable from an interrupted process."""
+        while True:
+            with tempfile.NamedTemporaryFile(
+                dir=self.path, prefix=".run-v2-", delete=False
+            ) as spool:
+                path = Path(spool.name)
+                try:
+                    if os.name == "posix":
+                        fcntl.flock(spool, fcntl.LOCK_EX)
+                        # A concurrent cleanup may have won the race immediately
+                        # after creation. Retry before starting the command.
+                        if not path.exists():
+                            continue
+                    yield spool
+                    return
+                finally:
+                    if os.name != "posix":
+                        spool.close()
+                    path.unlink(missing_ok=True)
+
+    def _clean_interrupted(self, ttl):
+        removed = 0
+        for path in self.path.glob(".run-*"):
+            if not re.fullmatch(r"\.run-(?:v2-)?[a-z0-9_]{8}", path.name):
+                continue
+            try:
+                info = path.lstat()
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                # Legacy builds lack advisory locks. Leave fresh files alone.
+                if os.name != "posix" or not path.name.startswith(".run-v2-"):
+                    if time.time() - info.st_mtime <= ttl:
+                        continue
+                    path.unlink()
+                else:
+                    with path.open("rb") as spool:
+                        fcntl.flock(spool, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        path.unlink()
+                removed += 1
+            except (FileNotFoundError, BlockingIOError, PermissionError):
+                # Active capture, concurrent cleanup, or already published.
+                continue
+        return removed
+
     def clean(self, all_logs=False, ttl=86400, cap=64 * 1024 * 1024):
-        size = removed = count = 0
+        size = count = 0
+        removed = self._clean_interrupted(ttl)
         logs = []
         for path in self.path.glob("*.log"):
             if not re.fullmatch("[0-9a-f]{12}", path.stem) or path.is_symlink():

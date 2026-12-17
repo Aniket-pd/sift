@@ -20,8 +20,10 @@ class LedgerTests(unittest.TestCase):
             b'{"raw":100,"sent":101}\n{"raw":15,"sent":-1}\n'
         )
         for n in range(12):
-            self.store.record(dict(id=n, command="abc", raw=20, sent=n))
-        self.store.record(dict(id=12, command="other", raw=20, sent=20, digest="abc"))
+            self.store.record({"id": n, "command": "abc", "raw": 20, "sent": n})
+        self.store.record(
+            {"id": 12, "command": "other", "raw": 20, "sent": 20, "digest": "abc"}
+        )
         with self.store.ledger.open("ab") as f:
             f.write(b'{"command":"abc"')
         self.assertEqual(self.store.latest_for_command("abc")["id"], 11)
@@ -33,9 +35,15 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(result["shortened"], 12)
         self.assertEqual([r["id"] for r in result["recent"]], list(range(12, 4, -1)))
 
+    def test_cleanup_leaves_unrelated_files_alone(self):
+        foreign = self.store.path / ".run-user-note"
+        foreign.write_bytes(b"preserve")
+        self.store.clean(all_logs=True, ttl=-1)
+        self.assertEqual(foreign.read_bytes(), b"preserve")
+
     def test_repeat_lookup_is_bounded_but_totals_are_all_time(self):
         self.assertIsNone(self.store.latest_for_command("first"))
-        self.store.record(dict(command="first", raw=1, sent=1))
+        self.store.record({"command": "first", "raw": 1, "sent": 1})
         with self.store.ledger.open("ab") as f:
             f.write(b'{"raw":2,"sent":1,"command":"second"}\n' * 8000)
         self.assertIsNone(self.store.latest_for_command("first"))
